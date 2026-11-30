@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildSystemPrompt } from '../src/agent/prompt.js';
 import { ActionWatch, ARGS_RULE, findRepeat, isLoopNote, LOOP_NOTE, PROSE_RULE } from '../src/agent/loops.js';
 import { buildBody } from '../src/llm/openai.js';
 import type { StreamEvent, StreamRequest } from '../src/llm/types.js';
@@ -301,6 +302,50 @@ describe('repeated actions', () => {
     // Each refusal makes the next request discourage repetition.
     expect(p.requests.at(-1)!.antiRepeat).toBe(3);
     expect(session.messages().at(-1)!.content[0]).toMatchObject({ text: 'Done looking.' });
+    // A new message is a fresh start: the same call runs again.
+    p.main.push(callTool('again', 'read', { path: 'scene.txt' }), say('Here it is.'));
+    await agent.run('look once more');
+    const last = session
+      .messages()
+      .flatMap((m) => m.content)
+      .filter((b) => b.type === 'tool_result')
+      .at(-1);
+    expect(last?.type === 'tool_result' && last.isError).toBeFalsy();
+    expect(last?.type === 'tool_result' && last.content).toContain('the same scene');
+    expect(session.messages().at(-1)!.content[0]).toMatchObject({ text: 'Here it is.' });
+  });
+
+  it('never counts keeping the task list current as a loop, nor lets it break one', () => {
+    const w = new ActionWatch();
+    const list = { todos: [{ content: 'Build scene', status: 'in_progress' }] };
+    const updated = { content: 'Task list updated (0/1 done). Next: Build scene.' };
+    for (let i = 0; i < 6; i++) {
+      expect(w.observe('todo_write', list, updated)).toBeUndefined();
+      w.observe('edit', { path: 'a.js', new_string: `v${i}` }, { content: 'Edited' });
+    }
+    expect(w.refuse('todo_write', list)).toBeUndefined();
+    // Sending the list between two identical screenshots does not make them progress.
+    const v = new ActionWatch();
+    const shot = { content: 'Screenshot captured.', images: [{ data: 'x' }] };
+    v.observe('browser_screenshot', {}, shot);
+    v.observe('todo_write', list, updated);
+    v.observe('browser_screenshot', {}, shot);
+    v.observe('todo_write', list, updated);
+    expect(v.observe('browser_screenshot', {}, shot)).toMatchObject({ kind: 'cycle', period: 1 });
+  });
+
+  it('asks for a task list on multi-step work when the tool is there', () => {
+    const base = {
+      cwd: ws.dir,
+      configDir: ws.dir,
+      mode: 'auto' as const,
+      sandboxDescription: 'guard',
+      skills: [],
+    };
+    expect(buildSystemPrompt({ ...base, toolNames: ['read', 'todo_write'] })).toContain(
+      'first write a task list with todo_write',
+    );
+    expect(buildSystemPrompt({ ...base, toolNames: ['read'] })).not.toContain('todo_write');
   });
 
   it('can be turned off', async () => {

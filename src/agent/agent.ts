@@ -302,6 +302,8 @@ export class Agent {
   private nextRequest: { antiRepeat?: number; thinking?: false } = {};
   /** Set when the latest tool results told the model it is looping (those rounds do not use up the limit). */
   private loopedThisRound = false;
+  /** Some round of this run went round a loop: not a run to offer as a skill. */
+  private loopedThisRun = false;
   /** Why the next step needs real thought (undefined: a routine step). Starts set: a new message is a key step. */
   private keyStep: KeyReason | undefined = 'new message';
   /** The step just wrapped up at its budget: the next request acts on it, with no budget of its own. */
@@ -405,6 +407,9 @@ export class Agent {
     this.readState.clear();
     this.reported = undefined;
     this.todos = [];
+    // A loop in another conversation says nothing about this one.
+    this.actions = new ActionWatch();
+    this.nextRequest = {};
   }
   setSandbox(sb: Sandbox): void {
     this.o.sandbox = sb;
@@ -481,7 +486,7 @@ export class Agent {
     }
     const task =
       typeof input === 'string' ? input : input.map((b) => (b.type === 'text' ? b.text : '')).join(' ');
-    learner.endTurn(task.trim(), stop === 'end_turn');
+    learner.endTurn(task.trim(), stop === 'end_turn' && !this.loopedThisRun);
     if (learner.offer)
       this.emit({
         type: 'status',
@@ -531,6 +536,12 @@ export class Agent {
     this.workedThisRun = false;
     this.changedThisRun = false;
     this.todoReminded = false;
+    this.loopedThisRun = false;
+    // A new message from the user is a fresh start: a loop from before it is not held against the next call
+    // (a screenshot the user asks for is never refused because the model had been looping on screenshots),
+    // and no sampling penalty from it carries over.
+    this.actions = new ActionWatch();
+    this.nextRequest = {};
     this.controller = new AbortController();
     const signal = this.controller.signal;
     let stop: StopReason | 'aborted' | 'max_iterations' | 'paused' = 'end_turn';
@@ -556,7 +567,10 @@ export class Agent {
         this.keyStep = 'new message';
       }
       if (!signal.aborted && this.o.learner) await this.learnFromTurn(input, stop, signal);
+      // Interrupted: nothing to learn from half a turn, and none of it may leak into the next one.
+      else this.o.learner?.endTurn('', false);
     } catch (e) {
+      this.o.learner?.endTurn('', false);
       if (signal.aborted) stop = 'aborted';
       else if (e instanceof PauseTurn) {
         stop = 'paused';
@@ -709,6 +723,7 @@ export class Agent {
         this.changedThisRun = true;
       this.loopedThisRound = false;
       const results = await this.runTools(calls, badToolCalls, signal);
+      if (this.loopedThisRound) this.loopedThisRun = true;
       this.o.session.append({ role: 'user', content: results }, this.id);
       // What the next step is: a failed call or a loop needs thought; a round that went fine is routine.
       this.keyStep = this.loopedThisRound
