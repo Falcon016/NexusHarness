@@ -69,7 +69,11 @@ export function buildSystemPrompt(input: PromptInput, override?: string): string
 - Call independent tools in the same turn so they run in parallel.
 ${input.toolNames.includes('ask_user') ? '- Ask the user (ask_user) only when you are genuinely blocked; otherwise make a sensible assumption and say so.\n' : ''}- Never print, log or commit secrets. If you find credentials in files or output, mention it but do not repeat the values.
 - If a tool call is denied, do not retry it in a different way to get around the restriction; adjust your approach or ask the user.
-- Only stop processes you started yourself, by their process id: never kill programs by name (\`pkill\`/\`killall\`), which also closes the user's own windows.${
+${
+  input.toolNames.includes('todo_write')
+    ? '- For a task with several steps (three or more, or changes across several files), first write a task list with todo_write, then keep it current as you work: one item in_progress at a time, each marked completed as soon as it is done. Skip it for a quick question or a one-step change.\n'
+    : ''
+}- Only stop processes you started yourself, by their process id: never kill programs by name (\`pkill\`/\`killall\`), which also closes the user's own windows.${
     input.toolNames.includes('browser_navigate')
       ? '\n- To look at a page, including one you built in the project, open it with browser_navigate (a path like `index.html` works) and use browser_snapshot or browser_screenshot. Do not start a browser yourself with bash. ' +
         `Screenshots are saved in ${SCREENSHOT_DIR} (each result gives the file's path): never search for them.`

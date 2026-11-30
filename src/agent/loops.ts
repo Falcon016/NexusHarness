@@ -204,6 +204,8 @@ const SAME_CALL = 8;
 export const REFUSE_FROM = 3;
 /** Calls without a loop after which the loop counts as over. */
 const CALM = 8;
+/** Tools that record the work rather than do it: never part of a loop. */
+const BOOKKEEPING = new Set(['todo_write']);
 
 /**
  * Parts of a result that change every time without saying anything: where a screenshot was saved, clock times,
@@ -249,6 +251,10 @@ export class ActionWatch {
     input: unknown,
     result: { content: string; isError?: boolean; images?: { data: string }[] },
   ): ActionLoop | undefined {
+    // Keeping the task list current is bookkeeping, not an attempt at the task: sending the same list again
+    // after each step is what it is for. Counted, it was a "loop" by the fourth time, and the reminder on it
+    // taught models to stop using the list. It is left out entirely, so it neither starts nor breaks a loop.
+    if (BOOKKEEPING.has(name)) return undefined;
     const call = `${name}:${hash(stable(input))}`;
     // The picture counts too: a screenshot that shows something new is progress.
     const images = (result.images ?? []).map((i) => hash(i.data)).join(',');
@@ -277,7 +283,7 @@ export class ActionWatch {
    * checking the effect of a change is never refused.
    */
   refuse(name: string, input: unknown): ActionLoop | undefined {
-    if (this.strikes < REFUSE_FROM || !this.last) return undefined;
+    if (this.strikes < REFUSE_FROM || !this.last || BOOKKEEPING.has(name)) return undefined;
     const call = `${name}:${hash(stable(input))}`;
     if (!this.looping.has(call) || !this.looping.has(this.run.call)) return undefined;
     this.calm = 0;

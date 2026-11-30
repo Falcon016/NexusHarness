@@ -4,6 +4,12 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Models use the task list again.**
+  - **No more loop warnings on the list:** loop detection counted re-sending an unchanged task list as a repeated
+    call. By the fourth update it attached a loop warning to the list, which taught models to stop using it.
+    `todo_write` is now left out of loop detection entirely.
+  - **The prompt asks for a list:** the system prompt never asked for one; only the tool's description did. It now
+    asks for a list on tasks with three or more steps, kept current as the work goes.
 - **Loops of tool calls are stopped, not just pointed out.** A model took 36 screenshots of the same page and kept
   going: each result named a new saved file, so no two looked the same, and the loop was never noticed.
   - **Results compared on what matters:** saved-file paths, clock times and durations are ignored, and pictures are
