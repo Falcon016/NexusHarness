@@ -257,11 +257,15 @@ describe('interactive UI', () => {
     const proto = (Ink as unknown as { prototype: Record<string, (...a: unknown[]) => unknown> }).prototype;
     const original = proto.renderInteractiveFrame!;
     let widest = 0;
+    let widestLine = '';
     let dirty = '';
     proto.renderInteractiveFrame = function (this: unknown, output: unknown, height: unknown, s: unknown) {
       for (const part of [output, s])
         for (const line of String(part ?? '').split('\n')) {
-          widest = Math.max(widest, stringWidth(line));
+          if (stringWidth(line) > widest) {
+            widest = stringWidth(line);
+            widestLine = JSON.stringify(stripVTControlCharacters(line));
+          }
           const bare = stripVTControlCharacters(line);
           if (/[\t\r\x00-\x08\x0b-\x1f]/.test(bare)) dirty ||= JSON.stringify(bare);
         }
@@ -281,7 +285,8 @@ describe('interactive UI', () => {
       await until(() => ui.screen().includes('That is all.'));
       await sleep(200);
       expect(widest).toBeGreaterThan(60); // full-width parts were drawn
-      expect(widest).toBeLessThan(70);
+      // Names the line when it fails, since this has only ever failed on one CI machine, once.
+      expect(widest, widestLine).toBeLessThan(70);
       expect(dirty).toBe('');
       // Colour codes from the command's output never reach the terminal, and a tab became spaces.
       expect(ui.raw()).not.toContain('\x1b[31mred');
