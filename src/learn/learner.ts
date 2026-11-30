@@ -270,8 +270,9 @@ export class Learner {
   }
 
   /**
-   * The turn is over. Whether it is worth offering to save as a skill: many tool calls, it ended with calls that
-   * worked, and it was not just a learned skill followed without trouble.
+   * The turn is over. Whether it is worth offering to save as a skill: many tool calls, it ended well (not
+   * interrupted, and without going round a loop), its last calls worked, and it was not just a learned skill
+   * followed without trouble.
    */
   endTurn(task: string, ended: boolean): void {
     const t = this.tally;

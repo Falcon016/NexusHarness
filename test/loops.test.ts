@@ -302,6 +302,17 @@ describe('repeated actions', () => {
     // Each refusal makes the next request discourage repetition.
     expect(p.requests.at(-1)!.antiRepeat).toBe(3);
     expect(session.messages().at(-1)!.content[0]).toMatchObject({ text: 'Done looking.' });
+    // A new message is a fresh start: the same call runs again.
+    p.main.push(callTool('again', 'read', { path: 'scene.txt' }), say('Here it is.'));
+    await agent.run('look once more');
+    const last = session
+      .messages()
+      .flatMap((m) => m.content)
+      .filter((b) => b.type === 'tool_result')
+      .at(-1);
+    expect(last?.type === 'tool_result' && last.isError).toBeFalsy();
+    expect(last?.type === 'tool_result' && last.content).toContain('the same scene');
+    expect(session.messages().at(-1)!.content[0]).toMatchObject({ text: 'Here it is.' });
   });
 
   it('never counts keeping the task list current as a loop, nor lets it break one', () => {
