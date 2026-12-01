@@ -4,6 +4,20 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Finishes tasks instead of polishing them forever.**
+  - **Scope rules in the system prompt.** Do what was asked, nothing more. Decide what "done" means before
+    starting, check it once, then stop with a short summary. Extra ideas go in the final reply, not into the
+    work. Checks are checks, not polishing loops: one look at a page after building it, and one after a real fix.
+  - **A progress check every 20 rounds** of tool calls in one request. A note quotes the request and asks: if it's
+    done, stop and summarize; if not, name what's missing and do only that. It never stops the work.
+  - **Task lists hold the request's steps,** not extra ideas. The end-of-turn check says to drop extras rather
+    than do them.
+  - **Rewrite warning:** rewriting a whole file to change a few lines gets a note pointing at `edit`.
+    Regenerating a 1,000-line file takes as long as writing it the first time; an edit generates only the change.
+- **Reasoning budgets on by default** (`reasoning.mode: "adaptive"`): 4,096 tokens for key steps (planning, after
+  an error or a loop) and 512 for routine steps, with `/effort` scaling key steps. Before, every step reasoned
+  as long as the model liked. At 20 tokens a second, 1,000 tokens is most of a minute, on every step.
+  `/reasoning always` restores the old behaviour.
 - **Models use the task list again.**
   - **No more loop warnings on the list:** loop detection counted re-sending an unchanged task list as a repeated
     call. By the fourth update it attached a loop warning to the list, which taught models to stop using it.

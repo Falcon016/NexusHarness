@@ -81,13 +81,18 @@ export const configSchema = z.object({
    */
   reasoning: z
     .object({
-      mode: z.enum(['always', 'adaptive', 'never']).default('always'),
+      /**
+       * 'adaptive' by default: a reasoning budget on every step, large where thought pays (planning, an error, a
+       * loop) and small on routine steps. At 20 tokens a second, 1,024 tokens of reasoning on each routine step
+       * is most of a minute, every step; that, more than anything, is where a long task's hour went.
+       */
+      mode: z.enum(['always', 'adaptive', 'never']).default('adaptive'),
       /** Reasoning tokens for a routine step (after successful tool calls). 0: none; -1: no limit. */
-      routineBudget: z.number().int().min(-1).default(1024),
+      routineBudget: z.number().int().min(-1).default(512),
       /** Reasoning tokens for a step that needs thought (planning, after an error, when stuck). -1: no limit. */
-      keyBudget: z.number().int().min(-1).default(8192),
+      keyBudget: z.number().int().min(-1).default(4096),
     })
-    .default({ mode: 'always', routineBudget: 1024, keyBudget: 8192 }),
+    .default({ mode: 'adaptive', routineBudget: 512, keyBudget: 4096 }),
   /**
    * Sampling per model, by `<provider>/<model>` pattern (`*` matches anything), as the model card recommends.
    * Sent with every request; top_k, min_p and repeat_penalty only to local servers.

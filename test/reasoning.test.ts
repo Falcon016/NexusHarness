@@ -206,6 +206,10 @@ const reasoningThen = (chars: number, then: Turn): Turn => {
 };
 
 describe('adaptive reasoning in the agent', () => {
+  it('is the default: a budget on every step, small on routine ones', () => {
+    expect(testConfig().reasoning).toEqual({ mode: 'adaptive', routineBudget: 512, keyBudget: 4096 });
+  });
+
   it('reasons on the steps that need it and not on routine ones', async () => {
     const p = new LocalModel([
       callTool('a', 'ls', {}), // step 1: a new message, a key step
@@ -266,9 +270,11 @@ describe('adaptive reasoning in the agent', () => {
     });
   });
 
-  it('changes nothing by default: no template check, no reasoning switch, no budget', async () => {
+  it("changes nothing in 'always' mode: no template check, no reasoning switch, no budget", async () => {
     const p = new LocalModel([reasoningThen(40_000, say('A long think, as before.'))]);
-    const { agent, session } = makeAgent(ws.dir, p);
+    const { agent, session } = makeAgent(ws.dir, p, {
+      config: { reasoning: { ...testConfig().reasoning, mode: 'always' } },
+    });
     await agent.run('go');
     expect(p.infoCalls).toBe(0);
     expect(p.calls[0]!.thinking).toBeUndefined();

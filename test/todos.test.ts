@@ -50,7 +50,8 @@ describe('keeping the task list current', () => {
     await agent.run('write three files');
     const reminder = lastUserText(p.calls[3]!);
     expect(reminder).toContain('[Task list check]');
-    expect(reminder).toContain('carry on with the next one');
+    expect(reminder).toContain('carry on with it now');
+    expect(reminder).toContain('extras the request does not need');
     expect(p.calls).toHaveLength(5); // it did carry on
   });
 

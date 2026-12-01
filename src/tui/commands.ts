@@ -850,7 +850,7 @@ export const BUILTINS: BuiltinCommand[] = [
             {
               label: 'adaptive',
               value: 'adaptive' as const,
-              hint: 'more where it pays, less on routine steps',
+              hint: 'more where it pays, less on routine steps (default)',
             },
             { label: 'never', value: 'never' as const, hint: 'no reasoning: fastest' },
           ].map((o) => ({ ...o, hint: o.value === cfg.mode ? `${o.hint} (current)` : o.hint })),

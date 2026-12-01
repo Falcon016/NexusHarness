@@ -141,12 +141,29 @@ export const writeTool = defineTool({
         `${old === undefined ? 'Created' : 'Updated'} ${input.path}`,
       );
       return {
-        content: `${old === undefined ? 'Created' : 'Overwrote'} ${input.path} (+${d.added} -${d.removed})`,
+        content:
+          `${old === undefined ? 'Created' : 'Overwrote'} ${input.path} (+${d.added} -${d.removed})` +
+          rewriteNote(old, input.content, d.added),
         display: d.text,
       };
     });
   },
 });
+
+/**
+ * A whole file rewritten to change a small part of it: say so. Generating the file again takes as long as writing
+ * it the first time (minutes, for a large file on a local model), where an edit generates only the change.
+ */
+export function rewriteNote(old: string | undefined, now: string, added: number): string {
+  if (old === undefined) return '';
+  const lines = now.split('\n').length;
+  if (lines < 60 || added > lines * 0.3) return '';
+  return (
+    ` Note: ${lines - added} of these ${lines} lines were already there. Rewriting the whole file to change ` +
+    `${added} line${added === 1 ? '' : 's'} costs as long as writing it from scratch; for a change like this, use ` +
+    'edit (several edits if needed), which only generates the lines that change.'
+  );
+}
 
 export const editTool = defineTool({
   name: 'edit',
