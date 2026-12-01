@@ -30,6 +30,12 @@ export interface ThinkingInfo {
   server?: 'llama.cpp';
 }
 
+/**
+ * What llama.cpp writes into the reasoning when it closes it at the budget (`reasoning_budget_message`), in the
+ * model's own voice, so it moves on to acting rather than stopping mid-thought.
+ */
+export const BUDGET_MESSAGE = "\n\nI've thought about this enough; I'll act on it now.\n";
+
 /** Which switch a chat template reads. */
 export function detectSwitch(template: string | undefined): ThinkingSwitch {
   if (!template) return 'unknown';

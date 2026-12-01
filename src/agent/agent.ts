@@ -11,6 +11,7 @@ import {
   type StreamEvent,
   type Usage,
 } from '../llm/types.js';
+import { BUDGET_MESSAGE } from '../llm/thinking.js';
 import { isNoVisionError, ProviderError } from '../llm/types.js';
 import type { PolicyEngine } from '../policy/engine.js';
 import { describeGrant, grantKey } from '../policy/engine.js';
@@ -323,6 +324,10 @@ export class Agent {
   private keyStep: KeyReason | undefined = 'new message';
   /** The step just wrapped up at its budget: the next request acts on it, with no budget of its own. */
   private wrapping = false;
+  /** The latest request asked the server to keep its reasoning budget (StreamRequest.reasoningBudget). */
+  private serverBudget = false;
+  /** The server let reasoning run well past a budget it was asked to keep: the harness keeps budgets itself. */
+  private budgetIgnored = false;
   /** Reasoning on this session's requests, for /thinking. */
   readonly thinkingStats: ThinkingStats = emptyStats();
   /** The budget the latest request had, for the UI. */
@@ -642,6 +647,17 @@ export class Agent {
           continue;
         }
         if (e instanceof ThinkingBudget) {
+          if (this.serverBudget) {
+            // Asked to keep the budget, the server let the reasoning run on to the backstop: it doesn't keep
+            // budgets (an older llama.cpp). From here on the harness stops reasoning at the budget itself.
+            this.budgetIgnored = true;
+            this.emit({
+              type: 'status',
+              text:
+                "This server doesn't keep reasoning budgets itself (an older llama.cpp?): NexusHarness stops " +
+                'reasoning at the budget instead, which costs a re-read of part of the conversation each time.',
+            });
+          }
           this.wrapUp(e);
           iter--;
           continue;
@@ -1144,6 +1160,16 @@ export class Agent {
       });
     }
     const reasoning = m.provider.promptReasoning?.(m.model, tools.length > 0) ?? true;
+    // A server that keeps the budget closes the reasoning itself and the reply goes on: nothing is stopped and
+    // nothing re-read. Stopping it here instead needs a new request with a note, and Qwen 3.5's template rewrites
+    // the turn at that note, so the server re-read the turn at every wrap-up.
+    const serverBudget =
+      !thinkingOff &&
+      !this.budgetIgnored &&
+      budget.tokens !== undefined &&
+      budget.tokens > 0 &&
+      (m.provider.keepsBudget?.(m.model, tools.length > 0) ?? false);
+    this.serverBudget = serverBudget;
     const stream = m.provider.stream({
       model: m.model,
       system,
@@ -1154,6 +1180,7 @@ export class Agent {
       ...(effort ? { reasoningEffort: effort } : {}),
       ...extra,
       ...(thinkingOff ? { thinking: false as const } : {}),
+      ...(serverBudget ? { reasoningBudget: budget.tokens } : {}),
       ...(sampling ? { sampling } : {}),
       signal: AbortSignal.any([signal, own.signal]),
     });
@@ -1161,8 +1188,14 @@ export class Agent {
     this.emit({ type: 'context', tokens: used });
     const speed = new SpeedMeter((tps) => this.emit({ type: 'speed', tokensPerSecond: tps }));
     let watched = this.watchToolCalls(speed.watch(stream));
+    // Where the server keeps the budget, this only stops reasoning it let run far past it.
     if (!thinkingOff && budget.tokens !== undefined && budget.tokens > 0)
-      watched = watchBudget(watched, budget.tokens, () => own.abort());
+      watched = watchBudget(
+        watched,
+        serverBudget ? Math.ceil(budget.tokens * 1.5) + 64 : budget.tokens,
+        () => own.abort(),
+        budget.tokens,
+      );
     const r = await assemble(
       this.o.config.loopDetection ? watchRepeats(watched, () => own.abort()) : watched,
       {
@@ -1174,6 +1207,12 @@ export class Agent {
       },
     );
     if (this.o.model === m) this.noteReported(r.usage, messages, reasoning);
+    // The server closed the reasoning at the budget (its line is in it): a wrap-up, for /reasoning's counts.
+    if (
+      serverBudget &&
+      r.message.content.some((b) => b.type === 'thinking' && b.text.includes(BUDGET_MESSAGE.trim()))
+    )
+      this.thinkingStats.wrapped++;
     this.totalUsage.inputTokens += r.usage.inputTokens + (r.usage.cacheReadTokens ?? 0);
     this.totalUsage.outputTokens += r.usage.outputTokens;
     this.contextTokens =
