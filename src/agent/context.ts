@@ -8,12 +8,27 @@ export const HARD_LIMIT = 0.95;
 /** Minimum head-room (tokens) that must remain for the model's reply. */
 export const MIN_REPLY_TOKENS = 256;
 
+/**
+ * Where the current turn starts: after the last message from the user that is not only tool results. Reasoning
+ * from before it is not sent to the model (templates drop it), so it does not count toward the context.
+ */
+export function currentTurnStart(messages: Message[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role === 'user' && m.content.some((b) => b.type === 'text')) return i + 1;
+  }
+  return 0;
+}
+
 export function estimateMessages(messages: Message[]): number {
   let chars = 0;
-  for (const m of messages) {
+  // Reasoning counts only in the current turn: earlier reasoning is never sent, and counting it (thousands of
+  // tokens a step, over a long task) made the context look far fuller than it was and compacted too early.
+  const turn = currentTurnStart(messages);
+  for (const [i, m] of messages.entries()) {
     for (const b of m.content) {
       if (b.type === 'text') chars += b.text.length;
-      else if (b.type === 'thinking') chars += b.text.length;
+      else if (b.type === 'thinking') chars += i >= turn ? b.text.length : 0;
       else if (b.type === 'tool_use') chars += JSON.stringify(b.input).length + b.name.length + 24;
       else if (b.type === 'tool_result') chars += b.content.length + (b.images?.length ?? 0) * 4000 + 24;
       else chars += 4000;

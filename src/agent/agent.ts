@@ -78,6 +78,8 @@ export type AgentEvent =
   | { type: 'speed'; tokensPerSecond: number }
   /** A request was sent; nothing has come back yet (the server is reading the prompt). */
   | { type: 'request' }
+  /** A local server's progress through the prompt (see StreamEvent 'prompt_progress'). */
+  | { type: 'reading'; total: number; cached: number; processed: number }
   /** A tool call being written: its arguments so far (see draftInfo), reported a few times a second. */
   | { type: 'tool_call'; id: string; name: string; chars: number; target?: string; tail?: string }
   /** The context the next request will use, re-estimated after tool results and compaction. */
@@ -1159,6 +1161,10 @@ export class Agent {
     const report = (id: string, c: { name: string; json: string }) =>
       this.emit({ type: 'tool_call', id, name: c.name, chars: c.json.length, ...draftInfo(c.json) });
     for await (const e of stream) {
+      if (e.type === 'prompt_progress') {
+        this.emit({ type: 'reading', total: e.total, cached: e.cached, processed: e.processed });
+        continue;
+      }
       if (e.type === 'tool_call_start') {
         const c = { name: e.name, json: '', shown: Date.now() };
         calls.set(e.id, c);

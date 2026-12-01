@@ -80,7 +80,8 @@ export function describeActivity(snap: UiSnapshot, now = Date.now()): ActivityDe
   switch (act.kind) {
     case 'reading':
       label = 'Reading the conversation';
-      if (snap.contextTokens) details.push(`${fmtCount(snap.contextTokens)} tokens`);
+      if (a.reading && a.reading.total > 0) details.push(...readingDetails(a.reading));
+      else if (snap.contextTokens) details.push(`${fmtCount(snap.contextTokens)} tokens`);
       break;
     case 'thinking':
       label = 'Thinking';
@@ -157,4 +158,20 @@ export function ActivityLine({ snap }: { snap: UiSnapshot }) {
       ) : null}
     </Text>
   );
+}
+
+/**
+ * Where a local server is in reading the prompt: how much it took from its cache (instant) and how far it is
+ * through the rest. "12k of 40k tokens · 28k cached" says why one request starts at once and another takes minutes.
+ */
+export function readingDetails(r: { total: number; cached: number; processed: number }): string[] {
+  const fresh = Math.max(0, r.total - r.cached);
+  const done = Math.min(fresh, Math.max(0, r.processed - r.cached));
+  const out = [
+    fresh > 0
+      ? `${fmtCount(done)} of ${fmtCount(fresh)} new tokens (${Math.round((done / fresh) * 100)}%)`
+      : `${fmtCount(r.total)} tokens`,
+  ];
+  if (r.cached > 0) out.push(`${fmtCount(r.cached)} cached`);
+  return out;
 }

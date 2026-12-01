@@ -4,6 +4,17 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Faster "Reading the conversation" on local servers.**
+  - **Reasoning goes back to llama.cpp for the current turn.** It used to be left out, so each request no longer
+    matched what the server had cached, and it re-read everything from the last reply on. Hybrid models (Qwen 3.5
+    and later) can't reuse part of a cache at all, so they re-read the whole conversation on every step. Now each
+    request extends the cached one exactly. Reasoning from earlier turns is still left out, as the chat template
+    drops it anyway. Hosted APIs are unchanged.
+  - **Context is no longer overestimated.** Old reasoning, which is never sent, was counted towards the context, so
+    long tasks compacted far too early. Each compaction means re-reading the whole conversation.
+  - **Progress while it reads.** The activity line and the web dashboard show how far llama.cpp is through the
+    prompt and how much it took from its cache, such as "6k of 12k new tokens (50%) · 28k cached". Other servers
+    keep the token count shown before.
 - **A browser on every machine, for checking work.** With no Chrome, Edge or Chromium (WSL, servers, a fresh Linux
   install), the first page the agent opens downloads a headless browser of NexusHarness's own: Playwright's Chrome
   Headless Shell, about 100 MB, once, into the data folder. It's used headless with a laptop-sized window.
