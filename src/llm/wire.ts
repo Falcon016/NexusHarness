@@ -1,21 +1,10 @@
 /**
  * The conversation as an OpenAI-compatible server receives it (`messages` in /chat/completions).
  *
- * A local server keeps the prompt it last processed and reuses it when the next request starts the same way, so
- * the next step only reads what is new. That reuse breaks wherever the chat template renders an earlier part of
- * the conversation differently from last time; the server then reads everything from there again.
- *
- * `PLAIN_WIRE` is the format every server got before reasoning was sent back, and what most still get: servers we
- * know nothing about, and llama.cpp models whose template renders a turn the same way with or without reasoning
- * (Qwen 3, GLM, MiniMax, Nemotron, Gemma 4, gpt-oss). For those, sending reasoning back made the template rewrite
- * the whole turn at every user message, a reasoning-budget note or a tool image included, and the server read it
- * all again.
- *
- * `reasoning`: the model's reasoning goes back as `reasoning_content` on its replies since the last user message,
- * for templates that put a reasoning block on each of those replies anyway (Qwen 3.5 and later, empty when none is
- * sent) and drop them all at the next user message whatever is sent. There it costs nothing extra, the prompt
- * matches what the model generated, and each step extends the cached prompt exactly. The template is checked once
- * per model: `templateTraits` and `wireMode` in llm/thinking.ts.
+ * `PLAIN_WIRE` sends no reasoning back: what every local server gets. A llama.cpp server then reads part of the
+ * history again where its chat template renders replies without the reasoning the model generated, which was
+ * faster in practice than sending reasoning back. Only DeepSeek's API gets reasoning back (`'all'`), because it
+ * requires it during tool use.
  */
 import type { Message } from './types.js';
 

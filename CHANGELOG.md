@@ -5,13 +5,9 @@
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
 - **Faster "Reading the conversation" on local servers.**
-  - **The conversation is sent the way each model's chat template needs it.** On a llama.cpp server, the template
-    is checked once per model (`/apply-template`). The model's reasoning goes back only where the template puts a
-    reasoning block on every reply of the turn anyway and rewrites the turn at the next user message whatever is
-    sent (Qwen 3.5 and later): there each step extends the cached prompt exactly. Every other template (Qwen 3,
-    GLM, MiniMax, Nemotron, Gemma 4, gpt-oss) gets the format from before: sending reasoning made the template
-    rewrite the turn at every reasoning-budget note, tool image and new message, and the server read it all again.
-    Servers other than llama.cpp also get the format from before.
+  - **No reasoning goes back to local servers.** The model's reasoning is not sent back to llama.cpp or any other
+    local server; the server reads part of the history again instead, which was faster in practice. Only
+    DeepSeek's API gets reasoning back, because it requires it during tool use.
   - **Context is counted the way it is sent.** Reasoning counts only while it is in the prompt (since the last user
     message, and only for models that get it back), so long tasks no longer compact early. The size the server
     reported for the last request is carried forward without the reasoning the next request leaves out.
