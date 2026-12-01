@@ -156,9 +156,13 @@ export class LlamaEmulator {
         default_generation_settings: { params: { temperature: 0.6 } },
       });
     if (req.method === 'POST' && path === '/apply-template') {
-      const body = (await req.json()) as { messages: Wire[]; chat_template_kwargs?: Record<string, unknown> };
+      const body = (await req.json()) as {
+        messages: Wire[];
+        tools?: unknown;
+        chat_template_kwargs?: Record<string, unknown>;
+      };
       try {
-        return Response.json({ prompt: this.render(body.messages, body.chat_template_kwargs) });
+        return Response.json({ prompt: this.render(body.messages, body.chat_template_kwargs, body.tools) });
       } catch (e) {
         return Response.json({ error: { message: String(e) } }, { status: 500 });
       }

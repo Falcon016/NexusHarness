@@ -112,6 +112,7 @@ async function ask(
     chars += n;
     o.onProgress?.({ chars, thinking, ...part });
   };
+  await o.provider.thinkingInfo?.(o.model, o.signal, false).catch(() => undefined);
   const { message } = await assemble(
     o.provider.stream({
       model: o.model,

@@ -8,6 +8,7 @@ import {
   detectSwitch,
   offFields,
   PROBE_MESSAGES,
+  PROBE_TOOL,
   templateTraits,
   wireMode,
   type ThinkingInfo,
@@ -27,10 +28,12 @@ export interface OpenAIOptions {
 export class OpenAICompatProvider implements Provider {
   readonly id: string;
   private baseUrl: string;
+  private deepSeek: boolean;
 
   constructor(private opts: OpenAIOptions) {
     this.id = opts.id;
     this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
+    this.deepSeek = /^https:\/\/api\.deepseek\.com(?::443)?(?:\/|$)/i.test(this.baseUrl);
   }
 
   /** What each model's template says about switching reasoning off (see thinkingInfo). */
@@ -41,32 +44,46 @@ export class OpenAICompatProvider implements Provider {
    * How this model's reasoning is switched off, read from its chat template, and whether switching keeps the
    * cached conversation. Asked once per model; servers other than llama.cpp give `unknown`.
    */
-  thinkingInfo(model: string, signal?: AbortSignal): Promise<ThinkingInfo> {
-    let p = this.thinkingAsked.get(model);
+  thinkingInfo(model: string, signal?: AbortSignal, hasTools = true): Promise<ThinkingInfo> {
+    const key = this.templateKey(model, hasTools);
+    let p = this.thinkingAsked.get(key);
     if (!p) {
-      p = this.readThinking(model, signal).then((info) => {
-        this.thinking.set(model, info);
+      // Bound optional discovery. Retry a timed-out probe after the model has had time to load.
+      const timeout = AbortSignal.timeout(5000);
+      const probeSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      p = this.readThinking(model, hasTools, probeSignal).then((info) => {
+        if (signal?.aborted) this.thinkingAsked.delete(key);
+        else {
+          this.thinking.set(key, info);
+          if (timeout.aborted) setTimeout(() => this.thinkingAsked.delete(key), 60_000).unref();
+        }
         return info;
       });
-      this.thinkingAsked.set(model, p);
+      this.thinkingAsked.set(key, p);
     }
     return p;
   }
 
-  private async readThinking(model: string, signal?: AbortSignal): Promise<ThinkingInfo> {
+  private templateKey(model: string, hasTools: boolean): string {
+    return (hasTools ? 'tools:' : 'chat:') + model;
+  }
+
+  private async readThinking(model: string, hasTools: boolean, signal: AbortSignal): Promise<ThinkingInfo> {
+    if (this.deepSeek) return { switch: 'unknown', cache: 'unverified' };
     if (/^https:\/\/api\.openai\.com\//.test(this.baseUrl))
       return { switch: 'reasoning_effort', cache: 'unverified' };
     const f = this.opts.fetchImpl ?? fetch;
     const origin = this.baseUrl.replace(/\/v1$/, '');
-    const init = { headers: this.headers(), ...(signal ? { signal } : {}) };
+    const init = { headers: this.headers(), signal };
     // A router serves several models: ask about this one.
     const props =
       (await getJson<{
         chat_template?: string;
+        chat_template_tool_use?: string;
         build_info?: string;
         default_generation_settings?: { params?: { temperature?: number } };
       }>(f, `${origin}/props?model=${encodeURIComponent(model)}`, init)) ?? undefined;
-    const template = props?.chat_template;
+    const template = (hasTools && props?.chat_template_tool_use) || props?.chat_template;
     const sw = detectSwitch(template);
     const temperature = props?.default_generation_settings?.params?.temperature;
     const llama = typeof template === 'string' || typeof props?.build_info === 'string';
@@ -89,8 +106,13 @@ export class OpenAICompatProvider implements Provider {
         const res = await f(`${origin}/apply-template`, {
           method: 'POST',
           headers: { ...this.headers(), 'content-type': 'application/json' },
-          body: JSON.stringify({ model, messages, ...(kwargs ? { chat_template_kwargs: kwargs } : {}) }),
-          ...(signal ? { signal } : {}),
+          body: JSON.stringify({
+            model,
+            messages,
+            ...(hasTools ? { tools: [PROBE_TOOL] } : {}),
+            ...(kwargs ? { chat_template_kwargs: kwargs } : {}),
+          }),
+          signal,
         });
         if (!res.ok) return undefined;
         return ((await res.json()) as { prompt?: string }).prompt;
@@ -99,12 +121,12 @@ export class OpenAICompatProvider implements Provider {
       }
     };
     // What the template does with reasoning, which decides the wire format (llm/wire.ts).
-    const traits = await templateTraits((messages) => apply(messages));
-    const withTraits: ThinkingInfo = { ...base, ...(traits ? { traits } : {}) };
-    if (sw === 'unknown') return withTraits;
-    // Render the same conversation with reasoning on and off, and see where they part.
-    const [on, off] = await Promise.all([apply(PROBE_MESSAGES), apply(PROBE_MESSAGES, offFields(sw).kwargs)]);
-    return { ...withTraits, cache: cacheVerdict(on, off) };
+    const [traits, on, off] = await Promise.all([
+      templateTraits((messages) => apply(messages)),
+      sw === 'unknown' ? undefined : apply(PROBE_MESSAGES),
+      sw === 'unknown' ? undefined : apply(PROBE_MESSAGES, offFields(sw).kwargs),
+    ]);
+    return { ...base, ...(traits ? { traits } : {}), cache: cacheVerdict(on, off) };
   }
 
   private headers(): Record<string, string> {
@@ -115,21 +137,24 @@ export class OpenAICompatProvider implements Provider {
   }
 
   /** Whether the model's reasoning in the current turn goes back to it in the prompt (see llm/wire.ts). */
-  promptReasoning(model: string): boolean {
-    return wireMode(this.thinking.get(model)).reasoning;
+  promptReasoning(model: string, hasTools = true): WireMode['reasoning'] {
+    if (this.deepSeek) return hasTools ? 'all' : false;
+    return wireMode(this.thinking.get(this.templateKey(model, hasTools))).reasoning;
   }
 
   async *stream(req: StreamRequest): AsyncGenerator<StreamEvent> {
     // What this model's template does with reasoning, once checked (thinkingInfo). Until then, and on servers
     // other than llama.cpp, the plain format.
-    const info = this.thinking.get(req.model);
+    const hasTools = req.tools.length > 0;
+    const info = this.thinking.get(this.templateKey(req.model, hasTools));
     const res = await postJsonStream({
       url: `${this.baseUrl}/chat/completions`,
       headers: this.headers(),
       body: buildBody(req, {
         templateKwargs: !/^https:\/\/api\.openai\.com\//.test(this.baseUrl),
         switch: info?.switch ?? 'unknown',
-        wire: wireMode(info),
+        wire: { reasoning: this.promptReasoning(req.model, hasTools) },
+        deepSeek: this.deepSeek,
         progress: info?.server === 'llama.cpp',
       }),
       signal: req.signal,
@@ -157,8 +182,10 @@ export class OpenAICompatProvider implements Provider {
         yield {
           type: 'usage',
           usage: {
-            inputTokens: chunk.usage.prompt_tokens ?? 0,
-            outputTokens: chunk.usage.completion_tokens ?? 0,
+            ...(chunk.usage.prompt_tokens !== undefined ? { inputTokens: chunk.usage.prompt_tokens } : {}),
+            ...(chunk.usage.completion_tokens !== undefined
+              ? { outputTokens: chunk.usage.completion_tokens }
+              : {}),
           },
         };
       }
@@ -329,10 +356,19 @@ export function metric(text: string, name: string): number | undefined {
  */
 export function buildBody(
   req: StreamRequest,
-  opts: { templateKwargs?: boolean; switch?: ThinkingSwitch; wire?: WireMode; progress?: boolean } = {},
+  opts: {
+    templateKwargs?: boolean;
+    switch?: ThinkingSwitch;
+    wire?: WireMode;
+    progress?: boolean;
+    deepSeek?: boolean;
+  } = {},
 ): Record<string, unknown> {
   // Reasoning off, the way this model's template understands (llm/thinking.ts).
-  const off = req.thinking === false && opts.templateKwargs ? offFields(opts.switch ?? 'unknown') : undefined;
+  const off =
+    req.thinking === false && opts.templateKwargs && !opts.deepSeek
+      ? offFields(opts.switch ?? 'unknown')
+      : undefined;
   const kwargs = {
     ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
     ...(off?.kwargs ?? {}),
@@ -350,7 +386,10 @@ export function buildBody(
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
     ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
     ...(off?.body ?? {}),
-    ...(opts.templateKwargs && Object.keys(kwargs).length ? { chat_template_kwargs: kwargs } : {}),
+    ...(opts.deepSeek && req.thinking === false ? { thinking: { type: 'disabled' } } : {}),
+    ...(opts.templateKwargs && !opts.deepSeek && Object.keys(kwargs).length
+      ? { chat_template_kwargs: kwargs }
+      : {}),
     // llama.cpp reports its progress through a long prompt, and how much it took from its cache. Asked only of a
     // server that answered as llama.cpp: other servers may refuse fields they do not know.
     ...(opts.progress ? { return_progress: true } : {}),

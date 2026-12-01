@@ -1,3 +1,4 @@
+import type { ReasoningReplay } from './wire.js';
 import type { ThinkingInfo } from './thinking.js';
 /** Provider-neutral conversation and streaming types. */
 
@@ -122,12 +123,12 @@ export interface Provider {
   /** How busy the server is; servers that report nothing give an empty object. */
   status?(signal?: AbortSignal): Promise<ServerStatus>;
   /** How this model's reasoning is switched off, read from its chat template (cached per model). */
-  thinkingInfo?(model: string, signal?: AbortSignal): Promise<ThinkingInfo>;
+  thinkingInfo?(model: string, signal?: AbortSignal, hasTools?: boolean): Promise<ThinkingInfo>;
   /**
-   * Whether the model's reasoning from earlier steps of the current turn is part of the prompt (sent back, or
-   * kept by the API). Unset: assume it is, which can only overestimate the context.
+   * Which prior reasoning contributes to the next prompt: none (false), current turn (true), or all turns.
+   * Providers without this hint use the current-turn estimate.
    */
-  promptReasoning?(model: string): boolean;
+  promptReasoning?(model: string, hasTools?: boolean): ReasoningReplay;
 }
 
 /**

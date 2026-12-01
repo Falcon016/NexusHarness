@@ -52,6 +52,7 @@ export class Session {
   private entries = new Map<string, Entry>();
   private order: string[] = [];
   private leafId: string | null = null;
+  private needsNewline = false;
 
   private constructor(
     readonly cwd: string,
@@ -91,10 +92,12 @@ export class Session {
   }
 
   static load(file: string): Session {
-    const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+    const raw = readFileSync(file, 'utf8');
+    const lines = raw.split('\n').filter(Boolean);
     const header = JSON.parse(lines[0] ?? '{}') as Header;
     if (header.type !== 'session') throw new Error(`${file} is not a NexusHarness session file`);
     const s = new Session(header.cwd, file, header.id, header.ts);
+    s.needsNewline = !raw.endsWith('\n');
     for (const line of lines.slice(1)) {
       try {
         const e = JSON.parse(line) as Entry | { type: 'leaf'; id: string | null };
@@ -164,14 +167,23 @@ export class Session {
   }
 
   private write(obj: unknown): void {
-    if (this.file) appendFileSync(this.file, JSON.stringify(obj) + '\n');
+    if (!this.file) return;
+    const record = JSON.stringify(obj) + '\n';
+    try {
+      appendFileSync(this.file, this.needsNewline ? '\n' + record : record);
+      this.needsNewline = false;
+    } catch (err) {
+      // A short write can leave a partial line. Keep a retry on its own line.
+      this.needsNewline = true;
+      throw err;
+    }
   }
 
   private add(e: Entry): Entry {
+    this.write(e);
     this.entries.set(e.id, e);
     this.order.push(e.id);
     this.leafId = e.id;
-    this.write(e);
     return e;
   }
 
@@ -206,21 +218,25 @@ export class Session {
   /** Move the leaf to an earlier entry; the next append starts a new branch from there. */
   branchTo(entryId: string | null): void {
     if (entryId !== null && !this.entries.has(entryId)) throw new Error(`No such entry ${entryId}`);
-    this.leafId = entryId;
     this.write({ type: 'leaf', id: entryId });
+    this.leafId = entryId;
   }
 
   /** Entries from the root to the current leaf. */
   path(): Entry[] {
-    const out: Entry[] = [];
+    return [...this.ancestors()].reverse();
+  }
+
+  private *ancestors(): Generator<Entry> {
     let cur = this.leafId;
+    let count = 0;
     while (cur) {
       const e = this.entries.get(cur);
       if (!e) break;
-      out.push(e);
+      if (++count > this.entries.size) throw new Error('Cyclic parent links in session history');
+      yield e;
       cur = e.parentId;
     }
-    return out.reverse();
   }
 
   /** Branch points: entries that have more than one child. */
@@ -239,22 +255,14 @@ export class Session {
 
   /** The conversation to send to the model: compaction summary + kept tail. */
   messages(): Message[] {
-    const path = this.path();
-    let c = -1;
-    for (let i = path.length - 1; i >= 0; i--) {
-      if (path[i]!.type === 'compaction') {
-        c = i;
-        break;
-      }
+    const messages: Message[] = [];
+    let comp: Extract<Entry, { type: 'compaction' }> | undefined;
+    for (const entry of this.ancestors()) {
+      if (entry.type === 'message') messages.push(entry.message);
+      if (!comp && entry.type === 'compaction') comp = entry;
+      if (entry.id === comp?.firstKeptId) break;
     }
-    const msgs = (from: number, to: number): Message[] =>
-      path.slice(from, to).flatMap((e) => (e.type === 'message' ? [e.message] : []));
-    if (c === -1) return msgs(0, path.length);
-    const comp = path[c] as Extract<Entry, { type: 'compaction' }>;
-    const keptFrom = Math.max(
-      0,
-      path.findIndex((e) => e.id === comp.firstKeptId),
-    );
+    if (!comp) return messages.reverse();
     const summary: Message = {
       role: 'user',
       content: [
@@ -268,7 +276,8 @@ export class Session {
         },
       ],
     };
-    return [summary, ...msgs(keptFrom, c), ...msgs(c + 1, path.length)];
+    messages.push(summary);
+    return messages.reverse();
   }
 
   /** Raw message entries on the current path (ids needed to choose a compaction cut). */

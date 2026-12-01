@@ -198,3 +198,44 @@ describe('openai-compatible provider', () => {
     ).rejects.toBeInstanceOf(ProviderError);
   });
 });
+
+it('cancels a rate-limit wait before another attempt', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const provider = new OpenAICompatProvider({
+    id: 'local',
+    baseUrl: 'http://localhost/v1',
+    fetchImpl: async () => {
+      calls++;
+      setTimeout(() => controller.abort(), 10);
+      return new Response('busy', { status: 429, headers: { 'retry-after': '60' } });
+    },
+  });
+  await expect(
+    assemble(
+      provider.stream({
+        model: 'm',
+        system: '',
+        messages: [],
+        tools: [],
+        signal: controller.signal,
+      }),
+    ),
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(calls).toBe(1);
+}, 1500);
+
+it('preserves input usage when a later chunk reports only completion tokens', async () => {
+  const provider = new OpenAICompatProvider({
+    id: 'local',
+    baseUrl: 'http://local/v1',
+    fetchImpl: async () =>
+      sseResponse([
+        'data: {"choices":[],"usage":{"prompt_tokens":22000}}\n\n',
+        'data: {"choices":[],"usage":{"completion_tokens":23}}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+  });
+  const result = await assemble(provider.stream({ model: 'm', system: '', messages: [], tools: [] }));
+  expect(result.usage).toEqual({ inputTokens: 22000, outputTokens: 23 });
+});

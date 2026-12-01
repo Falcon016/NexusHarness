@@ -6,6 +6,10 @@ import { globMatch } from '../util/glob.js';
 export class ToolRegistry {
   private tools = new Map<string, AnyTool>();
 
+  get size(): number {
+    return this.tools.size;
+  }
+
   register<S extends z.ZodType>(tool: Tool<S> | AnyTool): this {
     this.tools.set(tool.name, tool as AnyTool);
     return this;

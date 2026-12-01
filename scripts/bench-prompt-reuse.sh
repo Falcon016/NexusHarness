@@ -7,7 +7,7 @@
 #   scripts/bench-prompt-reuse.sh --model llamacpp/qwen3.8-27b      your server (see `nexus models` for names)
 #   scripts/bench-prompt-reuse.sh --emulate test/fixtures/templates/Qwen3.5-4B.jinja    no model needed
 #
-# Each version starts cold (its server slots erased, a fresh folder and session). Any other options go to
+# Each version gets a fresh folder and session. Use --slot for a dedicated slot on multi-slot servers. Options go to
 # scripts/bench-prompt-reuse.ts. The older versions are checked out in a temporary folder and removed after.
 set -euo pipefail
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
