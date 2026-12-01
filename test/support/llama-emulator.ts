@@ -41,6 +41,8 @@ export interface ServedRequest {
   previousPromptChars: number;
   aborted: boolean;
   reply: ScriptedReply;
+  /** The reasoning budget the request asked the server to keep (`reasoning_budget_tokens`). */
+  budget?: number;
 }
 
 export const IMAGE_CHARS = 4000;
@@ -111,6 +113,11 @@ export interface EmulatorOptions {
   hybrid?: boolean;
   /** Where a user message starts in a rendered prompt (ChatML by default). */
   userStart?: RegExp;
+  /**
+   * False: an older llama.cpp, which ignores `reasoning_budget_tokens`. Otherwise reasoning past the budget is
+   * cut there, with `reasoning_budget_message`, and the reply goes on (common_reasoning_budget in sampling).
+   */
+  reasoningBudget?: boolean;
 }
 
 const MIN_STEP = 8192 * 4;
@@ -205,6 +212,12 @@ export class LlamaEmulator {
       ? { content: 'Summary: the user asked for work in this folder; it is in progress.' }
       : { ...(this.o.replies[this.next] ?? { content: 'Done.' }) };
     if (!thinking) delete reply.reasoning;
+    const asked = body.reasoning_budget_tokens;
+    if (typeof asked === 'number') {
+      served.budget = asked;
+      if (this.o.reasoningBudget !== false && reply.reasoning && tokens(reply.reasoning.length) > asked)
+        reply.reasoning = `${reply.reasoning.slice(0, asked * 4)}${String(body.reasoning_budget_message ?? '')}`;
+    }
     served.reply = reply;
     this.slot = prompt;
     this.lastPrompt = prompt.length;

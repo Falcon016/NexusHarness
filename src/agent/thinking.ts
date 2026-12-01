@@ -65,20 +65,22 @@ export class ThinkingBudget extends Error {
 export const CHARS_PER_TOKEN = 4;
 
 /**
- * Pass a reply through, stopping it once its reasoning passes `budget` tokens (while the reply proper has not
- * started). `stop` aborts the request, so the server stops generating.
+ * Pass a reply through, stopping it once its reasoning passes `limit` tokens (while the reply proper has not
+ * started). `stop` aborts the request, so the server stops generating. `budget` is the step's budget, to report
+ * (the limit is higher when the server keeps the budget itself and this is only a backstop).
  */
 export async function* watchBudget(
   stream: AsyncIterable<StreamEvent>,
-  budget: number,
+  limit: number,
   stop: () => void,
+  budget = limit,
 ): AsyncGenerator<StreamEvent> {
   let reasoning = '';
   let answering = false;
   for await (const e of stream) {
     if (e.type === 'thinking' && !answering) {
       reasoning += e.delta;
-      if (reasoning.length / CHARS_PER_TOKEN > budget) {
+      if (reasoning.length / CHARS_PER_TOKEN > limit) {
         stop();
         throw new ThinkingBudget(reasoning, budget);
       }

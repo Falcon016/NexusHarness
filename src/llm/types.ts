@@ -71,6 +71,12 @@ export interface StreamRequest {
   /** Sampling settings for this model, from the config. */
   sampling?: Sampling;
   /**
+   * The step's reasoning budget, for the server to keep itself: at it, the server closes the reasoning and the
+   * model goes straight on in the same reply (llama.cpp's `reasoning_budget_tokens`). Nothing is stopped, so
+   * nothing is read again. Sent only to servers that keep budgets (Provider.keepsBudget).
+   */
+  reasoningBudget?: number;
+  /**
    * 1–3: discourage repeating, more firmly at each level (a presence penalty). Used for the request after a
    * reply that started repeating itself; local servers only.
    */
@@ -129,6 +135,8 @@ export interface Provider {
    * Providers without this hint use the current-turn estimate.
    */
   promptReasoning?(model: string, hasTools?: boolean): ReasoningReplay;
+  /** Whether the server can be asked to keep a step's reasoning budget itself (StreamRequest.reasoningBudget). */
+  keepsBudget?(model: string, hasTools?: boolean): boolean;
 }
 
 /**

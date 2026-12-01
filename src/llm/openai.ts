@@ -4,6 +4,7 @@ import { postJsonStream } from './http.js';
 import type { ModelInfo, Provider, ServerStatus, StopReason, StreamEvent, StreamRequest } from './types.js';
 import { ProviderError } from './types.js';
 import {
+  BUDGET_MESSAGE,
   cacheVerdict,
   detectSwitch,
   offFields,
@@ -139,6 +140,11 @@ export class OpenAICompatProvider implements Provider {
     return this.deepSeek && hasTools ? 'all' : false;
   }
 
+  /** llama.cpp keeps a reasoning budget per request (`reasoning_budget_tokens`); other servers aren't asked. */
+  keepsBudget(model: string, hasTools = true): boolean {
+    return this.thinking.get(this.templateKey(model, hasTools))?.server === 'llama.cpp';
+  }
+
   async *stream(req: StreamRequest): AsyncGenerator<StreamEvent> {
     const hasTools = req.tools.length > 0;
     const info = this.thinking.get(this.templateKey(req.model, hasTools));
@@ -150,6 +156,9 @@ export class OpenAICompatProvider implements Provider {
         switch: info?.switch ?? 'unknown',
         wire: { reasoning: this.promptReasoning(req.model, hasTools) },
         deepSeek: this.deepSeek,
+        ...(req.reasoningBudget !== undefined && info?.server === 'llama.cpp'
+          ? { reasoningBudget: req.reasoningBudget }
+          : {}),
         progress: info?.server === 'llama.cpp',
       }),
       signal: req.signal,
@@ -357,6 +366,8 @@ export function buildBody(
     wire?: WireMode;
     progress?: boolean;
     deepSeek?: boolean;
+    /** The step's reasoning budget, for llama.cpp to keep (see StreamRequest.reasoningBudget). */
+    reasoningBudget?: number;
   } = {},
 ): Record<string, unknown> {
   // Reasoning off, the way this model's template understands (llm/thinking.ts).
@@ -388,6 +399,10 @@ export function buildBody(
     // llama.cpp reports its progress through a long prompt, and how much it took from its cache. Asked only of a
     // server that answered as llama.cpp: other servers may refuse fields they do not know.
     ...(opts.progress ? { return_progress: true } : {}),
+    // llama.cpp closes the reasoning at the budget itself, with a line that moves the model on to acting.
+    ...(opts.reasoningBudget !== undefined
+      ? { reasoning_budget_tokens: opts.reasoningBudget, reasoning_budget_message: BUDGET_MESSAGE }
+      : {}),
     // Sampling from the config. top_k, min_p and repeat_penalty are local-server extensions; OpenAI's API
     // refuses fields it does not know, so it gets only the standard ones.
     ...(s.temperature !== undefined && req.temperature === undefined ? { temperature: s.temperature } : {}),

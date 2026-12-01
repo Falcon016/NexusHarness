@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/agent.js';
 import { estimateMessages } from '../src/agent/context.js';
+import { BUDGET_MESSAGE } from '../src/llm/thinking.js';
 import { buildBody, OpenAICompatProvider } from '../src/llm/openai.js';
 import { assemble } from '../src/llm/assemble.js';
 import type { Message, StreamRequest } from '../src/llm/types.js';
@@ -78,9 +79,16 @@ function files() {
 }
 
 /** The session above, against an emulated llama.cpp with this template (or a server that isn't llama.cpp). */
-async function run(tmpl: string, opts: { unknownServer?: boolean } = {}) {
+async function run(
+  tmpl: string,
+  opts: {
+    unknownServer?: boolean;
+    /** An older llama.cpp, which ignores `reasoning_budget_tokens`: the harness stops reasoning itself. */
+    oldServer?: boolean;
+  } = {},
+) {
   files();
-  const emu = new LlamaEmulator({ template: tmpl, replies: SCRIPT });
+  const emu = new LlamaEmulator({ template: tmpl, replies: SCRIPT, reasoningBudget: !opts.oldServer });
   const fetchImpl = (async (u: string | URL | Request, init?: RequestInit) => {
     const path = new URL(u instanceof Request ? u.url : u).pathname;
     // Some other OpenAI-compatible server: no /props, no /apply-template.
@@ -99,7 +107,7 @@ async function run(tmpl: string, opts: { unknownServer?: boolean } = {}) {
     'Read config.txt, app.js, util.js and look at shot.png. Then tell me the release codename.',
   );
   await agent.run('What was the codename again? Answer from what you read.');
-  return { emu, served: emu.served, events };
+  return { emu, served: emu.served, events, agent };
 }
 
 /** Everything up to the end of the last tool result in a prompt. */
@@ -134,16 +142,15 @@ describe('no reasoning goes back to a local server, whatever its template', () =
     ['gpt-oss', GPT_OSS],
   ])('%s', async (_, tmpl) => {
     const { served } = await run(tmpl);
-    expect(served).toHaveLength(7);
     expect(served.some(hasReasoning)).toBe(false);
     // The answer still has what it needs from the first file it read.
-    expect(served[NEW_TURN]!.prompt).toContain(`release codename: ${CODENAME}`);
+    expect(served.at(-1)!.prompt).toContain(`release codename: ${CODENAME}`);
   });
 });
 
-describe('Qwen 3: reasoning is not sent back, so a turn renders the same all through', () => {
+describe('Qwen 3, on a llama.cpp that does not keep budgets: a wrap-up note', () => {
   it('a reasoning-budget wrap-up leaves the earlier messages exactly as they were', async () => {
-    const { served } = await run(QWEN3);
+    const { served } = await run(QWEN3, { oldServer: true });
     expect(served).toHaveLength(7);
     expect(served.some(hasReasoning)).toBe(false);
     expect(served[OVER]!.aborted).toBe(true);
@@ -174,7 +181,7 @@ describe('Qwen 3: reasoning is not sent back, so a turn renders the same all thr
   });
 
   it('a tool image and a new user message do not re-read the turn either', async () => {
-    const { served } = await run(QWEN3);
+    const { served } = await run(QWEN3, { oldServer: true });
     // Only the end of the previous prompt changes (an empty <think></think> that the reply without reasoning was
     // generated after, which the template leaves out), never the turn before it.
     expect(served[AFTER_IMAGE]!.firstChange).toBeGreaterThanOrEqual(served[WRAPPED]!.prompt.length - 20);
@@ -186,12 +193,57 @@ describe('Qwen 3: reasoning is not sent back, so a turn renders the same all thr
 
 describe('Qwen 3.5: the template, not the harness, rewrites the turn', () => {
   it('at a wrap-up note the turn changes at its first reply, as it did before #39', async () => {
-    const { served } = await run(QWEN35);
+    const { served } = await run(QWEN35, { oldServer: true });
     // Qwen 3.5 gives each reply in the turn an empty <think></think> and drops them at any user message.
     const firstReply = (p: string) => p.indexOf('<|im_start|>assistant\n') + '<|im_start|>assistant\n'.length;
     const at = firstDiff(served[OVER]!.prompt, served[WRAPPED]!.prompt) - firstReply(served[OVER]!.prompt);
     expect(at).toBeGreaterThanOrEqual(0);
     expect(at).toBeLessThan(4);
+  });
+});
+
+describe('a reasoning budget on current llama.cpp: the server keeps it', () => {
+  it.each([
+    ['Qwen 3.5', QWEN35],
+    ['Qwen 3', QWEN3],
+  ])('%s: the reply goes on past the budget in one request, and nothing is read again', async (_, tmpl) => {
+    const { served, agent } = await run(tmpl);
+    // Six requests, not seven: no stopped request, no retry after a note.
+    expect(served).toHaveLength(6);
+    expect(served.some((r) => r.aborted)).toBe(false);
+    // Every step with a budget asks the server to keep it; the over-budget reasoning was closed at it.
+    expect(served.slice(1).every((r) => r.budget !== undefined)).toBe(true);
+    expect(served[OVER]!.reply.reasoning).toContain(BUDGET_MESSAGE);
+    expect(served[OVER]!.reply.reasoning!.length).toBeLessThan(4000 + BUDGET_MESSAGE.length + 1);
+    // Each next step reads only what is new: the change is at the end of the previous prompt at the earliest,
+    // the over-budget step included. (After it comes the screenshot, sent as a user message: Qwen 3.5's template
+    // rewrites the turn at any user message, as it always has.)
+    for (let i = 1; i <= OVER; i++)
+      expect(served[i]!.firstChange).toBeGreaterThanOrEqual(served[i - 1]!.prompt.length - 20);
+    expect(JSON.stringify(agent.session.messages())).not.toContain('[Reasoning budget]');
+    expect(agent.thinkingStats.wrapped).toBe(1);
+    expect(served.at(-1)!.prompt).toContain(`release codename: ${CODENAME}`);
+  });
+
+  it('a server that ignores the budget is stopped at a backstop, then the harness keeps budgets itself', async () => {
+    const { served, events } = await run(QWEN35, { oldServer: true });
+    expect(served[OVER]!.budget).toBe(1000);
+    expect(served[OVER]!.aborted).toBe(true);
+    // Let run to the backstop (1.5 times the budget), not stopped at it.
+    expect(served[WRAPPED]!.messages.at(-1)).toMatchObject({ role: 'user' });
+    expect(served.slice(WRAPPED + 1).every((r) => r.budget === undefined)).toBe(true);
+    expect(events.some((e) => e.type === 'status' && /doesn't keep reasoning budgets/.test(e.text))).toBe(
+      true,
+    );
+  });
+
+  it('sends the budget only when told the server keeps it', () => {
+    const req = { model: 'm', system: 's', messages: [], tools: [] } as unknown as StreamRequest;
+    expect(buildBody(req, { templateKwargs: true, reasoningBudget: 512 })).toMatchObject({
+      reasoning_budget_tokens: 512,
+      reasoning_budget_message: BUDGET_MESSAGE,
+    });
+    expect(buildBody(req, { templateKwargs: true })).not.toHaveProperty('reasoning_budget_tokens');
   });
 });
 
@@ -210,6 +262,7 @@ describe('progress and unknown servers', () => {
     for (const r of served) {
       expect(r.progress).toBe(false);
       expect(hasReasoning(r)).toBe(false);
+      expect(r.budget).toBeUndefined();
     }
     expect(served[WRAPPED]!.messages.at(-1)).toMatchObject({ role: 'user' });
     expect(JSON.stringify(served[AFTER_IMAGE]!.messages)).toContain('(image output from tool)');

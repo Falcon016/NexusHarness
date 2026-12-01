@@ -5,6 +5,12 @@
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
 - **Faster "Reading the conversation" on local servers.**
+  - **llama.cpp keeps the reasoning budget itself.** Each step's budget goes with the request
+    (`reasoning_budget_tokens`): at it, the server closes the reasoning with a line that moves the model on, and
+    the reply carries on in the same request. Before, the harness stopped the reply and sent a new request with a
+    note; Qwen 3.5's template rewrites the whole turn at a note, so the server re-read the turn at every wrap-up,
+    and the stopped reply was thrown away. A server that ignores the field (an older llama.cpp) is stopped at 1.5
+    times the budget once, and from then on the harness stops reasoning at the budget itself, as before.
   - **No reasoning goes back to local servers.** The model's reasoning is not sent back to llama.cpp or any other
     local server; the server reads part of the history again instead, which was faster in practice. Only
     DeepSeek's API gets reasoning back, because it requires it during tool use.
