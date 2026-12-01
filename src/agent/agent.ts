@@ -197,6 +197,11 @@ export function outputLimitFix(message: string): { maxOutput: number } | { room:
 }
 
 /** Marks the harness's reminder to update the task list (a user message the user did not type). */
+/** Starts the note of the progress check (see Agent.checkProgress). */
+export const PROGRESS_NOTE = '[Progress check]';
+/** Rounds of tool calls between progress checks. */
+const PROGRESS_EVERY = 20;
+
 /** Tool calls the model itself got wrong (as opposed to ones that were denied or interrupted). */
 const MALFORMED = /^(Invalid input for |Tool call arguments were not valid JSON|Unknown tool )/;
 
@@ -302,6 +307,9 @@ export class Agent {
   private nextRequest: { antiRepeat?: number; thinking?: false } = {};
   /** Set when the latest tool results told the model it is looping (those rounds do not use up the limit). */
   private loopedThisRound = false;
+  /** Rounds of tool calls in this run, and what the user asked for, for the progress check. */
+  private roundsThisRun = 0;
+  private request = '';
   /** Some round of this run went round a loop: not a run to offer as a skill. */
   private loopedThisRun = false;
   /** Why the next step needs real thought (undefined: a routine step). Starts set: a new message is a key step. */
@@ -537,6 +545,12 @@ export class Agent {
     this.changedThisRun = false;
     this.todoReminded = false;
     this.loopedThisRun = false;
+    this.roundsThisRun = 0;
+    this.request = (
+      typeof input === 'string' ? input : input.map((b) => (b.type === 'text' ? b.text : '')).join(' ')
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
     // A new message from the user is a fresh start: a loop from before it is not held against the next call
     // (a screenshot the user asks for is never refused because the model had been looping on screenshots),
     // and no sampling penalty from it carries over.
@@ -724,6 +738,7 @@ export class Agent {
       this.loopedThisRound = false;
       const results = await this.runTools(calls, badToolCalls, signal);
       if (this.loopedThisRound) this.loopedThisRun = true;
+      this.checkProgress(results);
       this.o.session.append({ role: 'user', content: results }, this.id);
       // What the next step is: a failed call or a loop needs thought; a round that went fine is routine.
       this.keyStep = this.loopedThisRound
@@ -793,6 +808,29 @@ export class Agent {
   }
 
   /** The task the model is on, from its list, to name in a loop reminder. */
+  /**
+   * Every PROGRESS_EVERY rounds of tool calls in one run, a short note on the round's last result asks the model
+   * to hold what it has against what was asked: stop if it is done, otherwise name what is left and do only
+   * that. Local models in particular drift from finishing a request into improving it without end; this keeps
+   * the request in view. It never stops anything: a model with work left carries on.
+   */
+  private checkProgress(results: ContentBlock[]): void {
+    this.roundsThisRun++;
+    if (this.roundsThisRun % PROGRESS_EVERY !== 0 || this.o.services?.swarm) return;
+    const last = [...results].reverse().find((b) => b.type === 'tool_result');
+    if (!last || last.type !== 'tool_result') return;
+    const ask = this.request.length > 240 ? `${this.request.slice(0, 240)}…` : this.request;
+    last.content +=
+      `\n\n${PROGRESS_NOTE} ${this.roundsThisRun} rounds of tool calls into this request${ask ? `: "${ask}"` : ''}. ` +
+      'Compare what exists now with what was asked. If it is done (checked once), stop here and give the user a ' +
+      'short summary. If something that was asked for is still missing, say in one line what it is and do only ' +
+      'that. Do not start improvements that were not asked for.';
+    this.emit({
+      type: 'status',
+      text: `Progress check after ${this.roundsThisRun} rounds: is the request done?`,
+    });
+  }
+
   private currentTask(): string | undefined {
     return (
       this.todos.find((t) => t.status === 'in_progress') ?? this.todos.find((t) => t.status !== 'completed')
@@ -815,8 +853,9 @@ export class Agent {
       (this.changedThisRun
         ? // In the middle of the work: finish it rather than stopping with the list half done.
           'First call todo_write so the list matches what was actually done (mark finished items completed). ' +
-          'If items are still to do and nothing stops you, carry on with the next one now, and keep the list ' +
-          'current as you go. If one cannot be done, leave it pending and say why in one short line. '
+          'If an item the request needs is still to do and nothing stops you, carry on with it now, and keep ' +
+          'the list current as you go. Items that are extras the request does not need: remove them from the ' +
+          'list rather than doing them. If one cannot be done, leave it pending and say why in one short line. '
         : 'Call todo_write with the complete list so it matches what was actually done: mark finished items ' +
           'completed. If an item was not done, leave it pending and say so in one short line. ') +
       'Do not repeat your previous answer.'

@@ -4,15 +4,17 @@ Reasoning models think before every reply. In a tool loop, most replies are rout
 
 `/reasoning` sets how much models reason, step by step:
 
-| Mode       | What it does                                                                                                                                       |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `always`   | The default: every step, as long as the model likes (unchanged from before). With `/effort` set, every step gets the key-step budget scaled by it. |
-| `adaptive` | **Key steps** get a large budget (`keyBudget`, 8,192 tokens). **Routine steps** get a small one (`routineBudget`, 1,024 tokens).                   |
-| `never`    | No reasoning at all: fastest, least careful.                                                                                                       |
+| Mode       | What it does                                                                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `always`   | Every step, as long as the model likes. With `/effort` set, every step gets the key-step budget scaled by it.                               |
+| `adaptive` | The default. **Key steps** get a large budget (`keyBudget`, 4,096 tokens). **Routine steps** get a small one (`routineBudget`, 512 tokens). |
+| `never`    | No reasoning at all: fastest, least careful.                                                                                                |
 
 These steps count as **key steps**: the first reply to your message, the step after a failed tool call, the step after a loop reminder, a message you steer in mid-turn, and the step after a compaction. A step after tool calls that all went fine is **routine**.
 
-Run `/reasoning` with no argument to see the mode, the budgets, how this model's reasoning is switched off, and how the session has gone: requests, key steps, steps without reasoning, wrap-ups, and average reasoning per request. You can switch modes from the same menu. The footer shows `reasoning adaptive` or `reasoning never` when it isn't `always`, and the web dashboard has a **Reasoning** selector next to Effort.
+Run `/reasoning` with no argument to see the mode, the budgets, how this model's reasoning is switched off, and how the session has gone: requests, key steps, steps without reasoning, wrap-ups, and average reasoning per request. You can switch modes from the same menu. The footer shows `reasoning always` or `reasoning never` when it isn't the default, and the web dashboard has a **Reasoning** selector next to Effort.
+
+Why `adaptive` is the default: at 20 tokens a second, every 1,000 tokens of reasoning is most of a minute. A task of 60 steps that reasons at length on each one spends most of its hour thinking about routine steps. The budgets are a few times what a routine step needs, and a step that runs past one keeps its conclusions (below). To go back to unlimited reasoning, run `/reasoning always`.
 
 ## Wrap-up instead of a cut-off
 
@@ -32,10 +34,10 @@ Wrap-up notes are hidden from the transcript, like the harness's other notes to 
 
 | Effort | Key-step budget in `adaptive` | Every step's budget in `always` |
 | ------ | ----------------------------- | ------------------------------- |
-| low    | × 0.5 (4,096)                 | 4,096                           |
-| medium | × 1 (8,192)                   | 8,192                           |
-| high   | × 2 (16,384)                  | 16,384                          |
-| xhigh  | × 4 (32,768)                  | 32,768                          |
+| low    | × 0.5 (2,048)                 | 2,048                           |
+| medium | × 1 (4,096)                   | 4,096                           |
+| high   | × 2 (8,192)                   | 8,192                           |
+| xhigh  | × 4 (16,384)                  | 16,384                          |
 
 In `adaptive`, routine steps keep their budget at any effort, so they stay quick. Without `/effort`, `always` has no budget, as before.
 
@@ -52,7 +54,7 @@ The harness reads each model's chat template from llama.cpp (`/props`) and switc
 
 It also renders a short conversation through llama.cpp's `/apply-template` with reasoning on and off. If the two renderings differ only after the last message, switching keeps the cached conversation and nothing is re-read; `/reasoning` says so. If a template rewrites earlier turns when switched, `/reasoning` warns you, because every switch would then re-read the conversation.
 
-The check runs once per model, and only when the mode isn't `always`, `/effort` is set, or a request needs reasoning off. With the defaults nothing is asked and nothing changes.
+The check runs once per model, when the mode isn't `always`, `/effort` is set, or a request needs reasoning off.
 
 Compaction summaries are written without reasoning outside `always`.
 
@@ -78,12 +80,12 @@ llama.cpp can also cap reasoning itself: start `llama-server` with `--reasoning-
 
 ## Settings
 
-| Setting                   | Default    | What it does                                                   |
-| ------------------------- | ---------- | -------------------------------------------------------------- |
-| `reasoning.mode`          | `"always"` | `always`, `adaptive` or `never`                                |
-| `reasoning.routineBudget` | `1024`     | Reasoning tokens for a routine step. `0`: none; `-1`: no limit |
-| `reasoning.keyBudget`     | `8192`     | Reasoning tokens for a key step. `-1`: no limit                |
-| `sampling`                | `{}`       | Sampling per model pattern                                     |
+| Setting                   | Default      | What it does                                                   |
+| ------------------------- | ------------ | -------------------------------------------------------------- |
+| `reasoning.mode`          | `"adaptive"` | `always`, `adaptive` or `never`                                |
+| `reasoning.routineBudget` | `512`        | Reasoning tokens for a routine step. `0`: none; `-1`: no limit |
+| `reasoning.keyBudget`     | `4096`       | Reasoning tokens for a key step. `-1`: no limit                |
+| `sampling`                | `{}`         | Sampling per model pattern                                     |
 
 Reasoning tokens are estimated at four characters each, the same way as the rest of the harness's counts.
 
