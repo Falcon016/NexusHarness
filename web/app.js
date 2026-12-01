@@ -554,6 +554,17 @@ function renderItem(item) {
   }
 }
 
+/** While a local server reads the prompt: how far through the new part it is, and how much came from its cache. */
+function readingText(a) {
+  const r = a.activity?.kind === 'reading' ? a.reading : undefined;
+  if (!r || !r.total) return '';
+  const k = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+  const fresh = Math.max(0, r.total - r.cached);
+  const done = Math.min(fresh, Math.max(0, r.processed - r.cached));
+  const pct = fresh ? ` ${Math.round((done / fresh) * 100)}%` : '';
+  return `reading the conversation…${pct}${r.cached ? ` (${k(r.cached)} of ${k(r.total)} tokens cached)` : ''}`;
+}
+
 function renderLive(live, st) {
   const kids = [];
   const swarm = st.session.swarm.active;
@@ -583,7 +594,7 @@ function renderLive(live, st) {
       kids.push(
         h('div', {
           class: 'thinking',
-          text: `${swarm ? a.name + ' is ' : ''}${a.thinking ? 'thinking…' : 'working…'}`,
+          text: `${swarm ? a.name + ' is ' : ''}${a.thinking ? 'thinking…' : readingText(a) || 'working…'}`,
         }),
       );
       // The reasoning as it arrives: the last few lines, under the same rule as a finished thought.

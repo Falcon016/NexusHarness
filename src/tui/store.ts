@@ -59,6 +59,8 @@ export interface LiveAgent {
   activeAt?: number;
   /** Output of the request in flight so far, in characters: reply, reasoning and tool arguments. */
   outChars: number;
+  /** A local server's progress through the prompt, while it reads it (llama.cpp reports this). */
+  reading?: { total: number; cached: number; processed: number };
   /** A tool call the model is writing now, with what it acts on and the end of what it writes. */
   drafting?: { id: string; name: string; chars: number; target?: string; tail?: string };
 }
@@ -476,6 +478,11 @@ export class UiStore {
         a.activeAt = Date.now();
         a.outChars = 0;
         delete a.drafting;
+        delete a.reading;
+        break;
+      case 'reading':
+        a.reading = { total: e.total, cached: e.cached, processed: e.processed };
+        a.activeAt = Date.now();
         break;
       case 'tool_call': {
         if (a.thinkingSince && !a.thinkingUntil) a.thinkingUntil = Date.now();

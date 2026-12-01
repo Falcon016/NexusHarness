@@ -84,6 +84,11 @@ export type StreamEvent =
   | { type: 'tool_call_start'; id: string; name: string }
   | { type: 'tool_call_delta'; id: string; json: string }
   | { type: 'usage'; usage: Partial<Usage> }
+  /**
+   * How far a local server is through reading the prompt (llama.cpp with `return_progress`): tokens in all, how
+   * many came from its cache, and how many it has processed so far.
+   */
+  | { type: 'prompt_progress'; total: number; cached: number; processed: number }
   | { type: 'done'; stopReason: StopReason };
 
 export interface ModelInfo {

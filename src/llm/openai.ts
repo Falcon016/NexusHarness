@@ -138,6 +138,9 @@ export class OpenAICompatProvider implements Provider {
         continue;
       }
       if (chunk.error) throw new ProviderError(chunk.error.message ?? 'stream error');
+      const pp = chunk.prompt_progress;
+      if (pp && typeof pp.total === 'number' && typeof pp.processed === 'number')
+        yield { type: 'prompt_progress', total: pp.total, cached: pp.cache ?? 0, processed: pp.processed };
       if (chunk.usage) {
         yield {
           type: 'usage',
@@ -336,6 +339,9 @@ export function buildBody(
     ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
     ...(off?.body ?? {}),
     ...(opts.templateKwargs && Object.keys(kwargs).length ? { chat_template_kwargs: kwargs } : {}),
+    // llama.cpp reports its progress through a long prompt, and how much it took from its cache; other local
+    // servers ignore the field.
+    ...(opts.templateKwargs ? { return_progress: true } : {}),
     // Sampling from the config. top_k, min_p and repeat_penalty are local-server extensions; OpenAI's API
     // refuses fields it does not know, so it gets only the standard ones.
     ...(s.temperature !== undefined && req.temperature === undefined ? { temperature: s.temperature } : {}),
@@ -357,19 +363,55 @@ export function buildBody(
           ),
         }
       : {}),
-    messages: [{ role: 'system', content: req.system }, ...req.messages.flatMap(toWire)],
+    messages: [
+      { role: 'system', content: req.system },
+      ...(opts.templateKwargs ? withReasoning(req.messages) : req.messages.flatMap((m) => toWire(m))),
+    ],
     ...(tools.length ? { tools } : {}),
   };
 }
 
+/**
+ * The conversation for a local server, with the model's own reasoning sent back on its replies in the current
+ * turn (`reasoning_content`, which llama.cpp hands to the chat template).
+ *
+ * Without it, the template renders each earlier reply without the reasoning the model generated, so the prompt
+ * no longer matches what the server has cached from the middle of the last reply on. Most models then re-read
+ * that much. Hybrid and recurrent models (Qwen 3.5 and later, and others with linear attention) cannot rewind
+ * their state to the middle of the cache, and re-read the whole conversation, every step. With the reasoning
+ * sent back, each request extends the cached one exactly.
+ *
+ * Templates (Qwen's among them) keep reasoning only after the last user message, so it is sent only there:
+ * earlier reasoning would cost context and be dropped anyway.
+ */
+export function withReasoning(messages: Message[]): WireMsg[] {
+  const wire = messages.flatMap((m) => toWire(m, true));
+  // The template's idea of the last user message: a user message whose content is plain text (tool results and
+  // the images that follow them do not count).
+  let last = -1;
+  for (let i = wire.length - 1; i >= 0; i--)
+    if (wire[i]!.role === 'user' && typeof wire[i]!.content === 'string') {
+      last = i;
+      break;
+    }
+  for (let i = 0; i < last; i++) delete wire[i]!.reasoning_content;
+  return wire;
+}
+
 type WireMsg = Record<string, unknown>;
 
-function toWire(m: Message): WireMsg[] {
+function toWire(m: Message, reasoning = false): WireMsg[] {
   if (m.role === 'assistant') {
     const text = m.content
       .filter((b) => b.type === 'text')
       .map((b) => b.text)
       .join('');
+    const thought = reasoning
+      ? m.content
+          .filter((b) => b.type === 'thinking')
+          .map((b) => b.text)
+          .join('')
+      : '';
     const toolCalls = m.content.flatMap((b) =>
       b.type === 'tool_use'
         ? [{ id: b.id, type: 'function', function: { name: b.name, arguments: JSON.stringify(b.input) } }]
@@ -377,7 +419,12 @@ function toWire(m: Message): WireMsg[] {
     );
     if (!text && !toolCalls.length) return [];
     return [
-      { role: 'assistant', content: text || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) },
+      {
+        role: 'assistant',
+        content: text || null,
+        ...(thought ? { reasoning_content: thought } : {}),
+        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+      },
     ];
   }
   const out: WireMsg[] = [];
@@ -417,6 +464,8 @@ function mapStop(r: string, hasCalls: boolean): StopReason {
 
 interface Chunk {
   error?: { message?: string };
+  /** llama.cpp, asked with `return_progress`: progress through the prompt before the first token. */
+  prompt_progress?: { total?: number; cache?: number; processed?: number; time_ms?: number };
   usage?: { prompt_tokens?: number; completion_tokens?: number };
   choices?: {
     finish_reason?: string | null;
