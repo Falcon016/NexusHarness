@@ -194,14 +194,13 @@ describe('nexus doctor', () => {
     const asked = sandbox();
     const ask = new Answers([], [false]);
     await doctor(asked.cwd, { ...asked.opts, system: noBrowser, fix: true, interactive: true, prompt: ask });
-    expect(ask.asked[0]).toContain('Download Chromium');
+    expect(ask.asked[0]).toContain('Download a headless browser');
     expect(asked.commands).toEqual([]); // "no" means no
 
     const yes = sandbox();
     await doctor(yes.cwd, { ...yes.opts, system: noBrowser, fix: true, yes: true });
     expect(yes.commands).toHaveLength(1);
-    expect(yes.commands[0]!.slice(-2)).toEqual(['install', 'chromium']);
-    expect(JSON.parse(readFileSync(yes.config, 'utf8'))).toMatchObject({ browser: { channel: 'chromium' } });
+    expect(yes.commands[0]!.slice(-2)).toEqual(['browser', 'install']);
   });
 
   it('says plainly what to do about a missing git, which it cannot install for you', async () => {

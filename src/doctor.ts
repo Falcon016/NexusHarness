@@ -1,3 +1,4 @@
+import { findManagedBrowser, managedBrowserDir } from './browser/install.js';
 import { execFile, spawn } from 'node:child_process';
 import {
   chmodSync,
@@ -9,7 +10,6 @@ import {
   accessSync,
   constants,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,6 @@ import { loadConfig, BUILTIN_PROVIDERS, merge } from './config/load.js';
 import { configSchema } from './config/schema.js';
 import { appPaths, type AppPaths } from './paths.js';
 import { detectShell } from './sandbox/shell.js';
-import { patchUserConfig } from './setup/plan.js';
 import { Cancelled, TtyPrompter, type Prompter } from './setup/prompt.js';
 import { Term } from './setup/ui.js';
 import { BIN, NAME, VERSION } from './version.js';
@@ -137,13 +136,16 @@ export async function systemChecks(): Promise<Check[]> {
         : 'none running — container sandbox unavailable',
   });
   const chrome = findChrome();
+  const managed = findManagedBrowser(managedBrowserDir(appPaths().data));
   checks.push({
     id: 'browser',
-    ok: chrome ? true : 'warn',
-    label: 'Chrome / Edge',
+    ok: chrome || managed ? true : 'warn',
+    label: 'Browser',
     detail:
       chrome ??
-      'not found — set browser.channel to "chromium" and run `npx playwright-core install chromium`',
+      (managed
+        ? `NexusHarness's headless browser (${managed})`
+        : 'none found — a headless one is downloaded the first time a page is opened, or now with `--fix`'),
   });
   return checks;
 }
@@ -325,14 +327,13 @@ export async function doctor(cwd: string, opts: DoctorOptions = {}): Promise<num
 
   const installChromium: Fix = {
     id: 'install-chromium',
-    label: 'Download a private copy of Chromium for the browser tool',
-    confirm: 'Download Chromium for the browser tool? (about 150 MB)',
+    label: 'Download a headless browser for pages and screenshots',
+    confirm: 'Download a headless browser for the browser tools? (about 100 MB)',
     run: async () => {
-      const pw = dirname(createRequire(import.meta.url).resolve('playwright-core/package.json'));
-      const code = await exec(process.execPath, [join(pw, 'cli.js'), 'install', 'chromium']);
-      if (code !== 0) throw new Error('the download failed');
-      patchUserConfig({ browser: { channel: 'chromium' } }, paths);
-      return 'Installed, and browser.channel is now "chromium".';
+      // `nexus browser install`: downloads it, starts it once, and names any system libraries it still needs.
+      const code = await exec(process.execPath, [process.argv[1]!, 'browser', 'install']);
+      if (code !== 0) throw new Error('see above');
+      return 'Installed; the agent can open pages and take screenshots.';
     },
   };
 
