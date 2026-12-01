@@ -27,6 +27,7 @@ import {
   danglingToolUseIds,
   estimateMessages,
   estimateSpecs,
+  reasoningTokens,
   HARD_LIMIT,
   hasImages,
   IMAGE_LEFT_OUT,
@@ -293,8 +294,11 @@ export class Agent {
   private roomOverride: number | undefined;
   private compacting = false;
   private idleWaiters: (() => void)[] = [];
-  /** Exact context size reported by the provider after the last response (when it reports one). */
-  private reported: { tokens: number; messages: number } | undefined;
+  /**
+   * The prompt size the server reported for the last request, which covered the first `messages` messages, and
+   * how much of it was reasoning sent back (estimated).
+   */
+  private reported: { tokens: number; messages: number; reasoning: number } | undefined;
   /** The task list this agent keeps with todo_write, and whether this run did any work / was reminded of it. */
   private todos: TodoItem[] = [];
   private workedThisRun = false;
@@ -613,6 +617,9 @@ export class Agent {
       if (signal.aborted) return 'aborted';
       if (this.wantStronger) await this.escalate();
       this.drainSteering();
+      // How this model's template treats a turn decides what the prompt holds (llm/wire.ts), so the context is
+      // measured after it is known. Asked once per model; later calls are answered from memory.
+      await this.o.model.provider.thinkingInfo?.(this.o.model.model, signal).catch(() => undefined);
       // The chat is held here, before anything is sent, until the context fits.
       await this.ensureRoom(signal);
       if (this.steering.length) {
@@ -714,7 +721,7 @@ export class Agent {
       }
       const { message, stopReason, badToolCalls } = result;
       if (message.content.length) this.o.session.append(message, this.id);
-      this.noteReported(result.usage);
+      this.noteReported(result.usage, message.content.length > 0);
       this.emit({ type: 'assistant', message });
 
       const calls = message.content.filter(
@@ -872,23 +879,50 @@ export class Agent {
     return this.o.model.vision === false ? withoutImages(msgs) : msgs;
   }
 
-  /** Tokens the next request would use: provider-reported when available, else a conservative estimate. */
+  /** Whether the model's reasoning in the current turn goes back to it (llm/wire.ts); assumed when unknown. */
+  private promptReasoning(): boolean {
+    const m = this.o.model;
+    return m.provider.promptReasoning?.(m.model) ?? true;
+  }
+
+  /**
+   * Tokens the next request would use: provider-reported when available, else a conservative estimate. The
+   * reported figure is carried forward without the reasoning the next request no longer sends (a new message
+   * from the user ends the turn, and templates drop its reasoning), and with what was added since, counted the
+   * way it will be sent: the reply just generated keeps its reasoning only if it goes back to the model.
+   */
   private promptTokens(): number {
     const msgs = this.view();
+    const reasoning = this.promptReasoning();
     const fixed = estimateTokens(this.o.system()) + estimateSpecs(this.o.tools.specs());
-    const est = fixed + estimateMessages(msgs);
+    const est = fixed + estimateMessages(msgs, { reasoning });
     const r = this.reported;
     if (r && msgs.length >= r.messages) {
-      return Math.max(r.tokens + estimateMessages(msgs.slice(r.messages)), Math.floor(est * 0.85));
+      const carried = r.tokens - r.reasoning + reasoningTokens(msgs, { reasoning, to: r.messages });
+      return Math.max(
+        carried + estimateMessages(msgs, { reasoning, from: r.messages }),
+        Math.floor(est * 0.85),
+      );
     }
     return est;
   }
 
-  private noteReported(u: Usage): void {
+  /** `replied`: the reply was added to the conversation (it is not part of the reported prompt). */
+  private noteReported(u: Usage, replied: boolean): void {
     const prompt = u.inputTokens + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
     // Some local servers omit usage; without it we keep estimating.
-    this.reported =
-      prompt > 0 ? { tokens: prompt + u.outputTokens, messages: this.view().length } : undefined;
+    if (prompt <= 0) {
+      this.reported = undefined;
+      return;
+    }
+    const msgs = this.view();
+    const messages = msgs.length - (replied ? 1 : 0);
+    const sent = msgs.slice(0, messages);
+    this.reported = {
+      tokens: prompt,
+      messages,
+      reasoning: reasoningTokens(sent, { reasoning: this.promptReasoning() }),
+    };
   }
 
   /** The compaction trigger (never above 80% of the window) and the hard ceiling a request must stay under. */
@@ -1077,10 +1111,9 @@ export class Agent {
     this.nextRequest = {};
     // How much this step may reason (agent/thinking.ts), switched off the way this model's template reads.
     const tcfg = this.o.config.reasoning;
-    const info =
-      tcfg.mode !== 'always' || this.o.config.reasoningEffort || extra.thinking === false
-        ? await m.provider.thinkingInfo?.(m.model, signal).catch(() => undefined)
-        : undefined;
+    // Asked once per model (later calls are answered from memory). Besides the reasoning switch, it tells the
+    // provider how this model's template treats a turn, which decides how the conversation is sent (llm/wire.ts).
+    const info = await m.provider.thinkingInfo?.(m.model, signal).catch(() => undefined);
     const budget = this.wrapping
       ? { tokens: undefined, key: false }
       : stepBudget(tcfg, this.o.config.reasoningEffort, info?.switch, this.keyStep);

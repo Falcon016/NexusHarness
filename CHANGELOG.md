@@ -5,16 +5,22 @@
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
 - **Faster "Reading the conversation" on local servers.**
-  - **Reasoning goes back to llama.cpp for the current turn.** It used to be left out, so each request no longer
-    matched what the server had cached, and it re-read everything from the last reply on. Hybrid models (Qwen 3.5
-    and later) can't reuse part of a cache at all, so they re-read the whole conversation on every step. Now each
-    request extends the cached one exactly. Reasoning from earlier turns is still left out, as the chat template
-    drops it anyway. Hosted APIs are unchanged.
-  - **Context is no longer overestimated.** Old reasoning, which is never sent, was counted towards the context, so
-    long tasks compacted far too early. Each compaction means re-reading the whole conversation.
+  - **The conversation is sent the way each model's chat template needs it.** On a llama.cpp server, the template
+    is checked once per model (`/apply-template`). The model's reasoning goes back only where the template puts a
+    reasoning block on every reply of the turn anyway and rewrites the turn at the next user message whatever is
+    sent (Qwen 3.5 and later): there each step extends the cached prompt exactly. Every other template (Qwen 3,
+    GLM, MiniMax, Nemotron, Gemma 4, gpt-oss) gets the format from before: sending reasoning made the template
+    rewrite the turn at every reasoning-budget note, tool image and new message, and the server read it all again.
+    Servers other than llama.cpp also get the format from before.
+  - **Context is counted the way it is sent.** Reasoning counts only while it is in the prompt (since the last user
+    message, and only for models that get it back), so long tasks no longer compact early. The size the server
+    reported for the last request is carried forward without the reasoning the next request leaves out.
   - **Progress while it reads.** The activity line and the web dashboard show how far llama.cpp is through the
-    prompt and how much it took from its cache, such as "6k of 12k new tokens (50%) · 28k cached". Other servers
-    keep the token count shown before.
+    prompt and how much it took from its cache, such as "6k of 12k new tokens (50%) · 28k cached". It's asked of
+    servers that answer as llama.cpp only; other servers keep the token count shown before.
+  - **`scripts/bench-prompt-reuse.sh`** compares versions on the same task with your own model: requests, tokens
+    the server had to read, time to the first token, and whether the answers stay right. With `--emulate` and one
+    of the templates in `test/fixtures/templates`, it runs without a model.
 - **A browser on every machine, for checking work.** With no Chrome, Edge or Chromium (WSL, servers, a fresh Linux
   install), the first page the agent opens downloads a headless browser of NexusHarness's own: Playwright's Chrome
   Headless Shell, about 100 MB, once, into the data folder. It's used headless with a laptop-sized window.

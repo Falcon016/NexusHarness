@@ -77,7 +77,16 @@ describe("finding each model's reasoning switch", () => {
     }) as unknown as typeof fetch;
     const p = new OpenAICompatProvider({ id: 'llamacpp', baseUrl: 'http://x/v1', fetchImpl });
     const info = await p.thinkingInfo('qwen3.8-27b');
-    expect(info).toEqual({ switch: 'enable_thinking', cache: 'safe', reasons: true, temperature: 0 });
+    expect(info).toEqual({
+      switch: 'enable_thinking',
+      cache: 'safe',
+      reasons: true,
+      temperature: 0,
+      server: 'llama.cpp',
+      // This stand-in template prints only role and content: it shows no reasoning, and a new message changes
+      // nothing before it.
+      traits: { keepsReasoning: false, plainBreaks: false },
+    });
     await p.thinkingInfo('qwen3.8-27b');
     expect(seen.filter((x) => x === 'GET /props')).toHaveLength(1);
   });
@@ -270,13 +279,14 @@ describe('adaptive reasoning in the agent', () => {
     });
   });
 
-  it("changes nothing in 'always' mode: no template check, no reasoning switch, no budget", async () => {
+  it("changes nothing in 'always' mode: no reasoning switch, no budget", async () => {
     const p = new LocalModel([reasoningThen(40_000, say('A long think, as before.'))]);
     const { agent, session } = makeAgent(ws.dir, p, {
       config: { reasoning: { ...testConfig().reasoning, mode: 'always' } },
     });
     await agent.run('go');
-    expect(p.infoCalls).toBe(0);
+    // The template is still checked: it also decides how the conversation is sent (llm/wire.ts).
+    expect(p.infoCalls).toBeGreaterThan(0);
     expect(p.calls[0]!.thinking).toBeUndefined();
     expect(agent.thinkingStats.wrapped).toBe(0);
     expect(
