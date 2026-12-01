@@ -123,6 +123,11 @@ export interface Provider {
   status?(signal?: AbortSignal): Promise<ServerStatus>;
   /** How this model's reasoning is switched off, read from its chat template (cached per model). */
   thinkingInfo?(model: string, signal?: AbortSignal): Promise<ThinkingInfo>;
+  /**
+   * Whether the model's reasoning from earlier steps of the current turn is part of the prompt (sent back, or
+   * kept by the API). Unset: assume it is, which can only overestimate the context.
+   */
+  promptReasoning?(model: string): boolean;
 }
 
 /**

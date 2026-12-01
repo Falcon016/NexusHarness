@@ -1,24 +1,19 @@
 import { newId } from '../util/id.js';
 import { parseSse } from '../util/sse.js';
 import { postJsonStream } from './http.js';
-import type {
-  Message,
-  ModelInfo,
-  Provider,
-  ServerStatus,
-  StopReason,
-  StreamEvent,
-  StreamRequest,
-} from './types.js';
+import type { ModelInfo, Provider, ServerStatus, StopReason, StreamEvent, StreamRequest } from './types.js';
 import { ProviderError } from './types.js';
 import {
   cacheVerdict,
   detectSwitch,
   offFields,
   PROBE_MESSAGES,
+  templateTraits,
+  wireMode,
   type ThinkingInfo,
   type ThinkingSwitch,
 } from './thinking.js';
+import { PLAIN_WIRE, toWireMessages, type WireMode } from './wire.js';
 
 export interface OpenAIOptions {
   id: string;
@@ -68,31 +63,33 @@ export class OpenAICompatProvider implements Provider {
     const props =
       (await getJson<{
         chat_template?: string;
+        build_info?: string;
         default_generation_settings?: { params?: { temperature?: number } };
       }>(f, `${origin}/props?model=${encodeURIComponent(model)}`, init)) ?? undefined;
     const template = props?.chat_template;
     const sw = detectSwitch(template);
     const temperature = props?.default_generation_settings?.params?.temperature;
+    const llama = typeof template === 'string' || typeof props?.build_info === 'string';
     const base: ThinkingInfo = {
       switch: sw,
       cache: 'unverified',
+      ...(llama ? { server: 'llama.cpp' as const } : {}),
       ...(template
         ? { reasons: /<think>|\[THINK\]|<\|channel\|>|reasoning_content|thinking/.test(template) }
         : {}),
       ...(typeof temperature === 'number' ? { temperature } : {}),
     };
-    if (!template || sw === 'unknown') return base;
-    // Render the same conversation with reasoning on and off, and see where they part.
-    const render = async (on: boolean): Promise<string | undefined> => {
+    if (!template) return base;
+    // The server's own rendering of a conversation, as the model would get it.
+    const apply = async (
+      messages: unknown[],
+      kwargs?: Record<string, unknown>,
+    ): Promise<string | undefined> => {
       try {
         const res = await f(`${origin}/apply-template`, {
           method: 'POST',
           headers: { ...this.headers(), 'content-type': 'application/json' },
-          body: JSON.stringify({
-            model,
-            messages: PROBE_MESSAGES,
-            ...(on ? {} : { chat_template_kwargs: offFields(sw).kwargs }),
-          }),
+          body: JSON.stringify({ model, messages, ...(kwargs ? { chat_template_kwargs: kwargs } : {}) }),
           ...(signal ? { signal } : {}),
         });
         if (!res.ok) return undefined;
@@ -101,8 +98,13 @@ export class OpenAICompatProvider implements Provider {
         return undefined;
       }
     };
-    const [on, off] = await Promise.all([render(true), render(false)]);
-    return { ...base, cache: cacheVerdict(on, off) };
+    // What the template does with reasoning, which decides the wire format (llm/wire.ts).
+    const traits = await templateTraits((messages) => apply(messages));
+    const withTraits: ThinkingInfo = { ...base, ...(traits ? { traits } : {}) };
+    if (sw === 'unknown') return withTraits;
+    // Render the same conversation with reasoning on and off, and see where they part.
+    const [on, off] = await Promise.all([apply(PROBE_MESSAGES), apply(PROBE_MESSAGES, offFields(sw).kwargs)]);
+    return { ...withTraits, cache: cacheVerdict(on, off) };
   }
 
   private headers(): Record<string, string> {
@@ -112,13 +114,23 @@ export class OpenAICompatProvider implements Provider {
     };
   }
 
+  /** Whether the model's reasoning in the current turn goes back to it in the prompt (see llm/wire.ts). */
+  promptReasoning(model: string): boolean {
+    return wireMode(this.thinking.get(model)).reasoning;
+  }
+
   async *stream(req: StreamRequest): AsyncGenerator<StreamEvent> {
+    // What this model's template does with reasoning, once checked (thinkingInfo). Until then, and on servers
+    // other than llama.cpp, the plain format.
+    const info = this.thinking.get(req.model);
     const res = await postJsonStream({
       url: `${this.baseUrl}/chat/completions`,
       headers: this.headers(),
       body: buildBody(req, {
         templateKwargs: !/^https:\/\/api\.openai\.com\//.test(this.baseUrl),
-        switch: this.thinking.get(req.model)?.switch ?? 'unknown',
+        switch: info?.switch ?? 'unknown',
+        wire: wireMode(info),
+        progress: info?.server === 'llama.cpp',
       }),
       signal: req.signal,
       ...(this.opts.fetchImpl ? { fetchImpl: this.opts.fetchImpl } : {}),
@@ -317,7 +329,7 @@ export function metric(text: string, name: string): number | undefined {
  */
 export function buildBody(
   req: StreamRequest,
-  opts: { templateKwargs?: boolean; switch?: ThinkingSwitch } = {},
+  opts: { templateKwargs?: boolean; switch?: ThinkingSwitch; wire?: WireMode; progress?: boolean } = {},
 ): Record<string, unknown> {
   // Reasoning off, the way this model's template understands (llm/thinking.ts).
   const off = req.thinking === false && opts.templateKwargs ? offFields(opts.switch ?? 'unknown') : undefined;
@@ -339,9 +351,9 @@ export function buildBody(
     ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
     ...(off?.body ?? {}),
     ...(opts.templateKwargs && Object.keys(kwargs).length ? { chat_template_kwargs: kwargs } : {}),
-    // llama.cpp reports its progress through a long prompt, and how much it took from its cache; other local
-    // servers ignore the field.
-    ...(opts.templateKwargs ? { return_progress: true } : {}),
+    // llama.cpp reports its progress through a long prompt, and how much it took from its cache. Asked only of a
+    // server that answered as llama.cpp: other servers may refuse fields they do not know.
+    ...(opts.progress ? { return_progress: true } : {}),
     // Sampling from the config. top_k, min_p and repeat_penalty are local-server extensions; OpenAI's API
     // refuses fields it does not know, so it gets only the standard ones.
     ...(s.temperature !== undefined && req.temperature === undefined ? { temperature: s.temperature } : {}),
@@ -365,93 +377,10 @@ export function buildBody(
       : {}),
     messages: [
       { role: 'system', content: req.system },
-      ...(opts.templateKwargs ? withReasoning(req.messages) : req.messages.flatMap((m) => toWire(m))),
+      ...toWireMessages(req.messages, opts.wire ?? PLAIN_WIRE),
     ],
     ...(tools.length ? { tools } : {}),
   };
-}
-
-/**
- * The conversation for a local server, with the model's own reasoning sent back on its replies in the current
- * turn (`reasoning_content`, which llama.cpp hands to the chat template).
- *
- * Without it, the template renders each earlier reply without the reasoning the model generated, so the prompt
- * no longer matches what the server has cached from the middle of the last reply on. Most models then re-read
- * that much. Hybrid and recurrent models (Qwen 3.5 and later, and others with linear attention) cannot rewind
- * their state to the middle of the cache, and re-read the whole conversation, every step. With the reasoning
- * sent back, each request extends the cached one exactly.
- *
- * Templates (Qwen's among them) keep reasoning only after the last user message, so it is sent only there:
- * earlier reasoning would cost context and be dropped anyway.
- */
-export function withReasoning(messages: Message[]): WireMsg[] {
-  const wire = messages.flatMap((m) => toWire(m, true));
-  // The template's idea of the last user message: a user message whose content is plain text (tool results and
-  // the images that follow them do not count).
-  let last = -1;
-  for (let i = wire.length - 1; i >= 0; i--)
-    if (wire[i]!.role === 'user' && typeof wire[i]!.content === 'string') {
-      last = i;
-      break;
-    }
-  for (let i = 0; i < last; i++) delete wire[i]!.reasoning_content;
-  return wire;
-}
-
-type WireMsg = Record<string, unknown>;
-
-function toWire(m: Message, reasoning = false): WireMsg[] {
-  if (m.role === 'assistant') {
-    const text = m.content
-      .filter((b) => b.type === 'text')
-      .map((b) => b.text)
-      .join('');
-    const thought = reasoning
-      ? m.content
-          .filter((b) => b.type === 'thinking')
-          .map((b) => b.text)
-          .join('')
-      : '';
-    const toolCalls = m.content.flatMap((b) =>
-      b.type === 'tool_use'
-        ? [{ id: b.id, type: 'function', function: { name: b.name, arguments: JSON.stringify(b.input) } }]
-        : [],
-    );
-    if (!text && !toolCalls.length) return [];
-    return [
-      {
-        role: 'assistant',
-        content: text || null,
-        ...(thought ? { reasoning_content: thought } : {}),
-        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
-      },
-    ];
-  }
-  const out: WireMsg[] = [];
-  const images: unknown[] = [];
-  const userParts: unknown[] = [];
-  for (const b of m.content) {
-    if (b.type === 'tool_result') {
-      out.push({ role: 'tool', tool_call_id: b.toolUseId, content: b.content || '(no output)' });
-      for (const img of b.images ?? []) {
-        images.push({ type: 'image_url', image_url: { url: `data:${img.mediaType};base64,${img.data}` } });
-      }
-    } else if (b.type === 'text') userParts.push({ type: 'text', text: b.text });
-    else if (b.type === 'image') {
-      userParts.push({ type: 'image_url', image_url: { url: `data:${b.mediaType};base64,${b.data}` } });
-    }
-  }
-  // Chat-completions tool messages are text-only, so tool images ride along in a follow-up user message.
-  if (images.length)
-    out.push({ role: 'user', content: [{ type: 'text', text: '(image output from tool)' }, ...images] });
-  if (userParts.length) {
-    const onlyText = userParts.every((p) => (p as { type: string }).type === 'text');
-    out.push({
-      role: 'user',
-      content: onlyText ? userParts.map((p) => (p as { text: string }).text).join('\n') : userParts,
-    });
-  }
-  return out;
 }
 
 function mapStop(r: string, hasCalls: boolean): StopReason {
