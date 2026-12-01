@@ -8,6 +8,7 @@ import type { HistorySource } from './agent/history.js';
 import { Session, sessionDir } from './agent/session.js';
 import { sessionsTool } from './tools/sessions.js';
 import { browserTools } from './browser/tools.js';
+import { managedBrowserDir } from './browser/install.js';
 import { BrowserService } from './browser/service.js';
 import { AuthStore } from './config/auth.js';
 import { BUILTIN_PROVIDERS, loadConfig, trustProject, type LoadedConfig } from './config/load.js';
@@ -15,6 +16,15 @@ import type { ApprovalMode, Config, PartialConfig, SandboxMode, SwarmAgentConfig
 import { loadExtensions, loadPromptTemplates, type SlashCommand } from './ext/extensions.js';
 import { BUILTIN_SKILLS_DIR, SkillStore } from './ext/skills.js';
 import { Learner } from './learn/learner.js';
+
+/**
+ * Browser control is off: say so, so the model does not spend the turn installing and driving a browser of its own
+ * through bash (models did: pip install playwright, firefox --headless, npx in Windows' Program Files…).
+ */
+const NO_BROWSER_PROMPT =
+  '\n\n# Browser\nBrowser control is off in this session, so there are no browser tools. If you need to look at a ' +
+  'page or take a screenshot, tell the user they can turn it on with /browser on; do not install, download or ' +
+  'start a browser yourself. Check web pages another way meanwhile (read the HTML, run its tests).';
 
 /** The model's name without its provider: "llamacpp/qwen3.8-27b" → "qwen3.8-27b". */
 const modelNameOf = (spec: string | undefined) => (spec ?? '').replace(/^[^/]+\//, '');
@@ -160,6 +170,7 @@ export type RuntimeEvents = {
   /** The reasoning mode changed (/reasoning). */
   reasoning: Config['reasoning']['mode'];
   learning: boolean;
+  browser: BrowserService | undefined;
   /** Sentry mode found something, put up a shield, or reported (also sent when it turns on or off). */
   sentry: Alert;
 };
@@ -182,7 +193,7 @@ export class Runtime {
     readonly policy: PolicyEngine,
     public sandbox: Sandbox,
     readonly skills: SkillStore,
-    readonly browser: BrowserService | undefined,
+    public browser: BrowserService | undefined,
     readonly mcp: McpConnection[],
     private hooks: AgentHooks,
     readonly agent: Agent,
@@ -227,7 +238,12 @@ export class Runtime {
     }
 
     const browser = config.browser.enabled
-      ? new BrowserService(config.browser, join(paths.data, 'browser-profile', projectKey(opts.cwd)))
+      ? new BrowserService(
+          config.browser,
+          join(paths.data, 'browser-profile', projectKey(opts.cwd)),
+          undefined,
+          managedBrowserDir(paths.data),
+        )
       : undefined;
     if (browser) for (const t of browserTools) tools.register(t);
     // Several machines serving models, used as one. Nothing of it exists unless it is turned on.
@@ -448,6 +464,35 @@ export class Runtime {
     };
   }
 
+  /**
+   * Turn browser control on or off (saved), now: the browser tools are added or removed for the next request,
+   * and the UI follows. A setup that found no browser used to leave it off, and the model then had no way to look
+   * at its own pages; with a headless one downloaded on demand, there is always a browser to turn on.
+   */
+  async setBrowser(enabled: boolean): Promise<void> {
+    this.config.browser = { ...this.config.browser, enabled };
+    editUserConfig((c) => {
+      const b = (c as { browser?: Record<string, unknown> }).browser ?? {};
+      return { ...c, browser: { ...b, enabled } };
+    }, this.loaded.paths);
+    if (enabled && !this.browser) {
+      this.browser = new BrowserService(
+        this.config.browser,
+        join(this.loaded.paths.data, 'browser-profile', projectKey(this.cwd)),
+        undefined,
+        managedBrowserDir(this.loaded.paths.data),
+      );
+      for (const t of browserTools) this.tools.register(t);
+      this.agent.setServices({ browser: this.browser });
+    } else if (!enabled && this.browser) {
+      await this.browser.close();
+      for (const t of browserTools) this.tools.unregister(t.name);
+      this.agent.setServices({ browser: undefined });
+      this.browser = undefined;
+    }
+    this.events.emit('browser', this.browser);
+  }
+
   /** Learning from tool calls (docs/learning.md). */
   learner!: Learner;
   private skillDirs!: { trusted: boolean; projectRoot: string };
@@ -539,6 +584,7 @@ export class Runtime {
       ) +
       (this.mesh && registry.get('task') ? MESH_PROMPT : '') +
       (this.sentry?.on && registry.get('sentry_shield') ? SENTRY_PROMPT : '') +
+      (agentId === 'main' && !this.browser ? NO_BROWSER_PROMPT : '') +
       (agentId === 'main' ? this.learnedBlock() : '')
     );
   }

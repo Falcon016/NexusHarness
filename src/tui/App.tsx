@@ -155,6 +155,10 @@ export function App({ runtime, store, theme, initialPrompt }: Props) {
     };
     store.attachAgent(runtime.agent, 'main');
     if (runtime.browser) store.attachBrowser(runtime.browser.events);
+    // /browser on: a browser created after start-up.
+    runtime.events.on('browser', (b) => {
+      if (b) store.attachBrowser(b.events);
+    });
     if (runtime.swarm) store.attachSwarm(runtime.swarm);
     return () => {
       runtime.broker.approvalHandler = undefined;

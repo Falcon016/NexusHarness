@@ -4,6 +4,18 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **A browser on every machine, for checking work.** With no Chrome, Edge or Chromium (WSL, servers, a fresh Linux
+  install), the first page the agent opens downloads a headless browser of NexusHarness's own: Playwright's Chrome
+  Headless Shell, about 100 MB, once, into the data folder. It's used headless with a laptop-sized window.
+  - **`nexus browser install`** (or `/browser install`, or `nexus doctor --fix`) downloads it ahead of time, checks
+    that it starts, and gives the exact `apt-get` line if system libraries are missing.
+  - **`/browser on` / `/browser off`** add or remove the browser tools without a restart, and the setting is
+    saved. Setup no longer turns the browser off just because none is installed.
+  - **When browser control is off,** the model is told so, and told to ask the user rather than install and drive
+    a browser of its own through bash.
+  - **Without a display,** the browser always runs headless (Linux with no `DISPLAY` or `WAYLAND_DISPLAY`: WSL
+    without WSLg, SSH, servers).
+  - **Setting:** `browser.autoInstall` (default on).
 - **Finishes tasks instead of polishing them forever.**
   - **Scope rules in the system prompt.** Do what was asked, nothing more. Decide what "done" means before
     starting, check it once, then stop with a short summary. Extra ideas go in the final reply, not into the

@@ -176,11 +176,23 @@ export const configSchema = z.object({
       /** `chrome`, `msedge` or `chromium`. Chrome/Edge use the browser already installed on the machine. */
       channel: z.enum(['chrome', 'msedge', 'chromium']).default('chrome'),
       headless: z.boolean().default(false),
+      /**
+       * When no Chrome, Edge or Chromium can be found, download a headless browser of NexusHarness's own (about
+       * 100 MB, once) so the agent can still open pages and take screenshots to check its work.
+       */
+      autoInstall: z.boolean().default(true),
       /** Navigation allow-list (host globs). Empty means any host, subject to approval rules. */
       allowedHosts: z.array(z.string()).default([]),
       blockedHosts: z.array(z.string()).default([]),
     })
-    .default({ enabled: true, channel: 'chrome', headless: false, allowedHosts: [], blockedHosts: [] }),
+    .default({
+      enabled: true,
+      channel: 'chrome',
+      headless: false,
+      autoInstall: true,
+      allowedHosts: [],
+      blockedHosts: [],
+    }),
 
   /**
    * Several machines serving models, used as one: parallel tasks placed on the best free node, small fast models

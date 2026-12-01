@@ -1274,12 +1274,25 @@ export const BUILTINS: BuiltinCommand[] = [
   },
   {
     name: 'browser',
-    usage: 'browser [status|takeover|release|close]',
+    usage: 'browser [status|on|off|takeover|release|close|install]',
     description: 'Control the live browser',
     async run(args, { runtime, store }) {
-      const b = runtime.browser;
-      if (!b) return store.notice('Browser control is disabled (browser.enabled = false).', 'warn');
       const a = args.trim() || 'status';
+      if (a === 'on' || a === 'off') {
+        await runtime.setBrowser(a === 'on');
+        return store.notice(
+          a === 'on'
+            ? 'Browser control on (saved). The agent can open pages and take screenshots; with no browser installed, a headless one is downloaded the first time.'
+            : 'Browser control off (saved).',
+          'success',
+        );
+      }
+      const b = runtime.browser;
+      if (!b)
+        return store.notice(
+          'Browser control is off, so the agent has no browser tools. Turn it on with /browser on.',
+          'warn',
+        );
       if (a === 'takeover') {
         b.setControl('user');
         return store.notice(
@@ -1294,10 +1307,30 @@ export const BUILTINS: BuiltinCommand[] = [
         await b.close();
         return store.notice('Browser closed.');
       }
+      if (a === 'install') {
+        const { installManagedBrowser, managedBrowserDir, missingDeps, tryManagedBrowser } =
+          await import('../browser/install.js');
+        const dir = managedBrowserDir(runtime.loaded.paths.data);
+        store.notice('Downloading a headless browser (about 100 MB)…');
+        try {
+          const exe = await installManagedBrowser(dir);
+          const failed = await tryManagedBrowser(exe);
+          if (!failed) return store.notice('Headless browser installed and working.', 'success');
+          const deps = await missingDeps(dir);
+          return store.notice(
+            deps?.packages.length
+              ? `Installed, but it needs system libraries first. Run this in a terminal:\n${deps.command}`
+              : `Installed, but it does not start: ${failed.split('\n')[0]}`,
+            'warn',
+          );
+        } catch (e) {
+          return store.notice((e as Error).message, 'warn');
+        }
+      }
       store.notice(
         b.isOpen
-          ? `Browser open at ${b.currentUrl ?? 'about:blank'} · controlled by ${b.controlledBy}`
-          : 'Browser not open yet; it launches on first use.',
+          ? `Browser open at ${b.currentUrl ?? 'about:blank'} · ${b.using ?? 'browser'} · controlled by ${b.controlledBy}`
+          : 'Browser not open yet; it launches on first use (with no browser installed, a headless one is downloaded once; or run /browser install).',
       );
     },
   },

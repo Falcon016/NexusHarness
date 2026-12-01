@@ -21,6 +21,7 @@ import { replayInto, UiStore } from './tui/store.js';
 import { pickTheme } from './tui/theme.js';
 import { BIN, NAME, VERSION } from './version.js';
 import { dirname, resolve } from 'node:path';
+import { appPaths } from './paths.js';
 
 const HELP = `${NAME} ${VERSION} — a terminal-native AI agent harness
 
@@ -38,6 +39,7 @@ Usage
   ${BIN} trust                     Trust this project's .nexusharness config, skills and extensions
   ${BIN} update [--check]          Update to the latest version (--check only looks)
   ${BIN} doctor [--fix]            Check your environment; --fix repairs what it can (-y: no questions)
+  ${BIN} browser install           Download a headless browser for pages and screenshots (when none is installed)
 
 Options
   -m, --model <provider/model>     e.g. anthropic/claude-sonnet-5-5, ollama/qwen3:8b
@@ -56,6 +58,45 @@ Environment
   ANTHROPIC_API_KEY, OPENAI_API_KEY   Provider keys (or use \`${BIN} auth set\`)
   NEXUS_MODEL, NEXUS_APPROVAL, NEXUS_SANDBOX, NEXUS_HOME, NO_COLOR
 `;
+
+/**
+ * `nexus browser install`: download NexusHarness's own headless browser now, rather than the first time a page
+ * is opened; and say which system libraries it still needs (Linux), with the command that installs them.
+ */
+async function browserCommand(args: string[]): Promise<number> {
+  const { findManagedBrowser, installManagedBrowser, managedBrowserDir, missingDeps, tryManagedBrowser } =
+    await import('./browser/install.js');
+  const dir = managedBrowserDir(appPaths().data);
+  if (args[0] !== 'install') {
+    console.log(`Usage: ${BIN} browser install [--force]`);
+    return args[0] ? 2 : 0;
+  }
+  let exe = findManagedBrowser(dir);
+  if (exe && !args.includes('--force')) console.log(`A headless browser is already installed: ${exe}`);
+  else {
+    console.log('Downloading a headless browser (about 100 MB)…');
+    try {
+      exe = await installManagedBrowser(dir, (line) => console.log(`  ${line}`));
+    } catch (e) {
+      console.error((e as Error).message);
+      return 1;
+    }
+    console.log(`Installed: ${exe}`);
+  }
+  const failed = await tryManagedBrowser(exe);
+  if (!failed) {
+    console.log('Ready: the agent can open pages and take screenshots.');
+    return 0;
+  }
+  const deps = await missingDeps(dir);
+  if (deps?.packages.length) {
+    console.log(
+      `It does not start yet: it needs system libraries this machine lacks (${deps.packages.join(', ')}). ` +
+        `Install them with:\n  ${deps.command}`,
+    );
+  } else console.log(`It does not start: ${failed.split('\n')[0]}`);
+  return 1;
+}
 
 /**
  * Read piped stdin. When `firstChunkTimeoutMs` is set (a prompt was already given on the command
@@ -217,6 +258,7 @@ async function main(): Promise<number> {
     const { meshCommand } = await import('./mesh/cli.js');
     return meshCommand(process.argv.slice(3), readSecret);
   }
+  if (process.argv[2] === 'browser') return browserCommand(process.argv.slice(3));
   if (process.argv[2] === 'telegram') {
     const { telegramCommand } = await import('./telegram/run.js');
     return telegramCommand(process.argv.slice(3));

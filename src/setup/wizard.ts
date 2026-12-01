@@ -119,10 +119,13 @@ export async function runWizard(ctx: WizardContext): Promise<number> {
       plan.sandbox = await chooseSandbox(ctx, config, hasContainer);
       plan.browser = await ctx.prompt.confirm({
         message: 'Let the agent drive a web browser?',
-        initial: hasBrowser ? config.browser.enabled : false,
+        // On by default even with no browser installed: a headless one is downloaded the first time it is needed,
+        // and without it the agent cannot look at pages it builds.
+        initial: config.browser.enabled,
         help: hasBrowser
-          ? 'Uses the Chrome or Edge on this computer, and you can watch every step.'
-          : `No Chrome or Edge found. You can turn this on later (see \`${BIN} doctor\`).`,
+          ? 'Uses the Chrome, Edge or Chromium on this computer, and you can watch every step.'
+          : 'No Chrome, Edge or Chromium found: a headless browser (about 100 MB) is downloaded the first time ' +
+            `the agent opens a page, or now with \`${BIN} browser install\`.`,
       });
 
       // ---- 5. telegram -----------------------------------------------------------------------

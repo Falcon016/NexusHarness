@@ -263,6 +263,32 @@ describe('runtime with the mock server', () => {
     }
   });
 
+  it('turns browser control on and off without a restart, and tells the model when it is off', async () => {
+    const { ws, boot } = setup({ model: 'mock/m' });
+    const rt = await boot();
+    try {
+      expect(rt.tools.get('browser_navigate')).toBeUndefined();
+      expect(rt.systemPrompt('main')).toContain('Browser control is off in this session');
+      const seen: unknown[] = [];
+      rt.events.on('browser', (b) => seen.push(b));
+      await rt.setBrowser(true);
+      expect(rt.browser).toBeDefined();
+      expect(rt.tools.get('browser_screenshot')).toBeDefined();
+      expect(rt.systemPrompt('main')).not.toContain('Browser control is off');
+      expect(rt.systemPrompt('main')).toContain('browser_navigate');
+      expect(seen).toHaveLength(1);
+      const cfg = () => JSON.parse(readFileSync(join(ws.dir, '.home', 'config', 'config.json'), 'utf8'));
+      expect(cfg().browser.enabled).toBe(true);
+      await rt.setBrowser(false);
+      expect(rt.browser).toBeUndefined();
+      expect(rt.tools.get('browser_navigate')).toBeUndefined();
+      expect(cfg().browser.enabled).toBe(false);
+    } finally {
+      await rt.dispose();
+      ws.cleanup();
+    }
+  });
+
   it('keeps a small model chosen on purpose when the model changes', async () => {
     const { ws, boot } = setup({ model: 'mock/big', smallModel: 'mock/tiny' });
     const rt = await boot();

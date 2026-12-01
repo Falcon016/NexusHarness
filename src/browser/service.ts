@@ -5,6 +5,13 @@ import type { Config } from '../config/schema.js';
 import type { ImageData } from '../llm/types.js';
 import { Emitter } from '../util/emitter.js';
 import { LocalFiles } from './files.js';
+import {
+  findManagedBrowser,
+  hasDisplay,
+  installManagedBrowser,
+  missingDeps,
+  missingLibraries,
+} from './install.js';
 import { globMatch } from '../util/glob.js';
 import { redact } from '../util/redact.js';
 import { truncateMiddle } from '../util/text.js';
@@ -14,7 +21,12 @@ interface BrowserCandidate {
   label: string;
   channel?: string;
   executablePath?: string;
+  /** Can only run headless (NexusHarness's own headless shell). */
+  headless?: boolean;
 }
+
+const MANAGED_LABEL = 'headless browser (NexusHarness)';
+const NOT_INSTALLED = /not found|doesn't exist|does not exist|is not found|no such file|install/i;
 
 /**
  * Browsers to try, the configured one first: the other branded ones, a Chromium installed on the system (often
@@ -73,7 +85,7 @@ export type BrowserEvent =
   | { type: 'control'; holder: 'agent' | 'user' }
   | { type: 'blocked'; url: string; reason: string };
 
-export type BrowserConfig = Config['browser'];
+export type BrowserConfig = Omit<Config['browser'], 'autoInstall'> & { autoInstall?: boolean };
 
 type Playwright = typeof PlaywrightModule;
 
@@ -119,6 +131,8 @@ export class BrowserService {
     private cfg: BrowserConfig,
     private profileDir: string,
     private load: () => Promise<Playwright> = () => import('playwright-core'),
+    /** Where NexusHarness keeps a headless browser of its own (see browser/install.ts). */
+    private browsersDir?: string,
   ) {}
 
   get isOpen(): boolean {
@@ -178,7 +192,13 @@ export class BrowserService {
     // The configured browser first; when it is not installed, the others this machine has, so a machine with
     // Chromium but not Chrome (common on Linux) still gets browser tools instead of an error.
     const tried: string[] = [];
-    for (const c of browserCandidates(this.cfg.channel)) {
+    const managed = this.browsersDir ? findManagedBrowser(this.browsersDir) : undefined;
+    const candidates = [
+      ...browserCandidates(this.cfg.channel),
+      ...(managed ? [{ label: MANAGED_LABEL, executablePath: managed, headless: true }] : []),
+    ];
+    let notInstalled = true;
+    for (const c of candidates) {
       try {
         ctx = await this.launchWith(pw, c);
         if (c.label !== this.cfg.channel)
@@ -189,24 +209,83 @@ export class BrowserService {
         const msg = (e as Error).message.split('\n')[0]!;
         tried.push(`${c.label}: ${msg}`);
         // Installed but failed to start: say why, rather than trying a different browser.
-        if (!/not found|doesn't exist|does not exist|is not found|no such file|install/i.test(msg)) break;
+        if (!NOT_INSTALLED.test(msg)) {
+          notInstalled = false;
+          if (c.label === MANAGED_LABEL) throw await this.launchError(e as Error);
+          break;
+        }
       }
+    }
+    // No browser on this machine at all: download one of NexusHarness's own, once, and use that.
+    if (!ctx && notInstalled && !managed && this.browsersDir && this.cfg.autoInstall !== false) {
+      ctx = await this.installAndLaunch(pw, this.browsersDir);
     }
     if (!ctx)
       throw new BrowserError(
-        `Could not start a browser (${tried.join('; ')}). Install Google Chrome, Microsoft Edge or Chromium, ` +
-          'or run `npx playwright-core install chromium` and set browser.channel to "chromium".',
+        `Could not start a browser (${tried.join('; ')}). Install Google Chrome, Microsoft Edge or Chromium` +
+          (this.browsersDir ? ', or run `nexus browser install` for a headless browser of its own.' : '.'),
       );
+    if (this.noDisplay) this.emit({ type: 'action', text: 'no display found: the browser runs headless' });
     await this.guardContext(ctx);
     return ctx;
+  }
+
+  /** The browser runs headless because there is no screen, although the config asks for a window. */
+  private noDisplay = false;
+
+  private async installAndLaunch(pw: Playwright, dir: string): Promise<BrowserContext> {
+    this.emit({
+      type: 'action',
+      text: 'no browser found: downloading a headless one for pages and screenshots (once, about 100 MB)…',
+    });
+    let last = 0;
+    let exe: string;
+    try {
+      exe = await installManagedBrowser(dir, (line) => {
+        // Progress, a few times a minute at most.
+        if (Date.now() - last > 5000 && /%|MiB|MB/.test(line)) {
+          last = Date.now();
+          this.emit({ type: 'action', text: `downloading the browser: ${line.slice(0, 80)}` });
+        }
+      });
+    } catch (e) {
+      throw new BrowserError(
+        `${(e as Error).message}. Install Google Chrome or Chromium, or try again with \`nexus browser install\`.`,
+      );
+    }
+    this.emit({ type: 'action', text: 'browser downloaded' });
+    try {
+      const ctx = await this.launchWith(pw, { label: MANAGED_LABEL, executablePath: exe, headless: true });
+      this.using = MANAGED_LABEL;
+      return ctx;
+    } catch (e) {
+      throw await this.launchError(e as Error);
+    }
+  }
+
+  /** Why the managed browser did not start, with the command that fixes missing system libraries. */
+  private async launchError(e: Error): Promise<BrowserError> {
+    const first = e.message.split('\n')[0]!;
+    if (missingLibraries(e.message) && this.browsersDir) {
+      const deps = await missingDeps(this.browsersDir);
+      if (deps)
+        return new BrowserError(
+          `The headless browser needs some system libraries this machine lacks (${deps.packages.slice(0, 6).join(', ')}` +
+            `${deps.packages.length > 6 ? '…' : ''}). Ask the user to run this once, then try again:\n${deps.command}`,
+        );
+    }
+    return new BrowserError(`The headless browser did not start: ${first}`);
   }
 
   /** Which browser is running: the configured one, or what was found instead. */
   using: string | undefined;
 
   private launchWith(pw: Playwright, c: BrowserCandidate): Promise<BrowserContext> {
+    // No screen to show a window on (WSL without a display, a server, SSH): run headless whatever the config says.
+    const headless = c.headless || this.cfg.headless || !hasDisplay();
+    this.noDisplay = headless && !this.cfg.headless && !c.headless;
     return pw.chromium.launchPersistentContext(this.profileDir, {
-      headless: this.cfg.headless,
+      headless,
       ...(c.channel ? { channel: c.channel } : {}),
       ...(c.executablePath ? { executablePath: c.executablePath } : {}),
       viewport: null,
@@ -215,6 +294,8 @@ export class BrowserService {
       args: [
         '--no-first-run',
         '--no-default-browser-check',
+        // A headless browser has no window to size itself by: give pages a laptop-sized one, not 800×600.
+        ...(headless ? ['--window-size=1280,800'] : []),
         // Keep drawing while the window is covered, minimized or in the background: otherwise Chrome stops
         // producing frames and a screenshot waits for one until it times out.
         '--disable-backgrounding-occluded-windows',
