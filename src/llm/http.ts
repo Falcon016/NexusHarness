@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { isNoVisionError, ProviderError } from './types.js';
 
 export interface PostOptions {
@@ -11,20 +12,21 @@ export interface PostOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-const sleepDefault = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
 /** POST JSON with retry/backoff on 408/429/5xx and transient network errors (before any bytes are consumed). */
 export async function postJsonStream(opts: PostOptions): Promise<Response> {
   const f = opts.fetchImpl ?? fetch;
-  const sleep = opts.sleep ?? sleepDefault;
+  const sleep = opts.sleep ?? ((ms: number) => delay(ms, undefined, { signal: opts.signal }));
+  opts.signal?.throwIfAborted();
+  const body = JSON.stringify(opts.body);
   const max = opts.maxRetries ?? 3;
   let attempt = 0;
   for (;;) {
+    opts.signal?.throwIfAborted();
     try {
       const res = await f(opts.url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...opts.headers },
-        body: JSON.stringify(opts.body),
+        body,
         ...(opts.signal ? { signal: opts.signal } : {}),
       });
       if (res.ok) return res;

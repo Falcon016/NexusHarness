@@ -8,6 +8,7 @@
 //   --pp <tokens/s>        prompt-reading speed used to turn emulated tokens into seconds (default 400)
 //   --hybrid               emulate a hybrid model (Qwen 3.5 and later), which rewinds only to llama.cpp checkpoints
 //   --steps <n>            tool steps in the emulated model's first turn (default 12)
+//   --slot <id>            dedicated idle llama.cpp slot for a cold live comparison on a multi-slot server
 //   --calm                 the emulated model stays within its reasoning budget and looks at no image
 //
 // The task (three messages, in a throw-away folder): read a config file, two sources and an image, write a
@@ -48,6 +49,7 @@ const { values: args, positionals } = parseArgs({
     steps: { type: 'string', default: '12' },
     calm: { type: 'boolean' },
     window: { type: 'string' },
+    slot: { type: 'string' },
   },
   allowPositionals: true,
 });
@@ -123,6 +125,9 @@ const env = { ...process.env, NEXUS_HOME: home };
 
 let spec = args.model ?? '';
 let emulated: typeof fetch | undefined;
+let slot: number | undefined;
+// The emulator can report prefill even for old clients which never requested progress.
+let emulatorUsage: (() => { promptTokens: number; cached: number; fresh: number }) | undefined;
 const overrides: Record<string, unknown> = { approval: { mode: 'auto' }, browser: { enabled: false } };
 if (args.emulate) {
   const { LlamaEmulator } = await import(
@@ -135,6 +140,12 @@ if (args.emulate) {
   });
   // In-process, so a request the harness stops (a reasoning budget) is stopped at once, as on a real server.
   emulated = emu.fetch;
+  emulatorUsage = () => {
+    const served = emu.served.at(-1)!;
+    const promptTokens = Math.ceil(served.prompt.length / 4);
+    const cached = Math.ceil(served.cachedChars / 4);
+    return { promptTokens, cached, fresh: promptTokens - cached };
+  };
   spec = 'emu/emulated';
   overrides.providers = { emu: { type: 'openai', baseUrl: 'http://emulated.local/v1' } };
   // Room for the long emulated turn without compaction, which would change what is compared.
@@ -152,11 +163,13 @@ const instrument = (base: typeof fetch) =>
     const url = input instanceof Request ? input.url : String(input);
     if (!url.endsWith('/chat/completions') || !init?.body) return base(input, init);
     const body = JSON.parse(String(init.body)) as { messages: Record<string, unknown>[] };
-    if (!requests.length && !args.emulate) await eraseSlots(url);
+    if (!requests.length && !args.emulate) slot = await resetSlot(url, init.headers);
+    if (slot !== undefined) init = { ...init, body: JSON.stringify({ ...body, id_slot: slot }) };
     const r: Req = { turn, kind: kindOf(body.messages), aborted: false };
     requests.push(r);
     const t0 = performance.now();
     const res = await base(input, init);
+    if (emulatorUsage && res.ok) Object.assign(r, emulatorUsage());
     if (!res.body) return res;
     let buf = '';
     const dec = new TextDecoder();
@@ -171,14 +184,30 @@ const instrument = (base: typeof fetch) =>
           try {
             const c = JSON.parse(line.slice(5)) as {
               choices?: {
-                delta?: { content?: string | null; reasoning_content?: string; tool_calls?: unknown[] };
+                delta?: {
+                  content?: string | null;
+                  reasoning_content?: string;
+                  reasoning?: string;
+                  tool_calls?: unknown[];
+                };
               }[];
+              prompt_progress?: { total?: number; cache?: number };
               usage?: { prompt_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
               timings?: { prompt_n?: number; cache_n?: number };
             };
+            const progress = c.prompt_progress;
+            if (typeof progress?.total === 'number' && typeof progress.cache === 'number') {
+              r.promptTokens = progress.total;
+              r.cached = progress.cache;
+              r.fresh = progress.total - progress.cache;
+            }
             const d = c.choices?.[0]?.delta;
             // The first generated token: progress reports carry an empty delta and do not count.
-            if (r.ttftMs === undefined && d && (d.content || d.reasoning_content || d.tool_calls?.length))
+            if (
+              r.ttftMs === undefined &&
+              d &&
+              (d.content || d.reasoning_content || d.reasoning || d.tool_calls?.length)
+            )
               r.ttftMs = Math.round(performance.now() - t0);
             if (c.usage?.prompt_tokens !== undefined) r.promptTokens = c.usage.prompt_tokens;
             const cached = c.timings?.cache_n ?? c.usage?.prompt_tokens_details?.cached_tokens;
@@ -296,9 +325,19 @@ if (args.json) writeFileSync(args.json, JSON.stringify(run, null, 2));
 compare([run]);
 
 // ---- reporting -------------------------------------------------------------------------------------------------
+function sumMeasured(rows: Req[], key: 'fresh' | 'ttftMs'): number | undefined {
+  let total = 0;
+  for (const row of rows) {
+    const value = row[key];
+    if (value === undefined) return undefined;
+    total += value;
+  }
+  return total;
+}
+
 function compare(runs: Run[]) {
   const pp = Number(args.pp);
-  const n = (x: number | undefined) => (x === undefined ? '-' : x.toLocaleString('en-US'));
+  const n = (x: number | undefined) => (x === undefined ? 'unknown' : x.toLocaleString('en-US'));
   for (const r of runs) {
     console.log(
       `\n${r.label} — ${r.model}${r.emulated ? ` (emulated; seconds at ${pp} prompt tokens/s)` : ''}`,
@@ -308,7 +347,9 @@ function compare(runs: Run[]) {
       console.log(
         `  ${String(q.turn).padStart(4)}  ${q.kind.padEnd(26)} ${n(q.promptTokens).padStart(8)} ${n(q.cached).padStart(8)} ${n(q.fresh).padStart(8)}   ${
           r.emulated
-            ? `${((q.fresh ?? 0) / pp).toFixed(1)}s*`
+            ? q.fresh === undefined
+              ? 'unknown'
+              : `${(q.fresh / pp).toFixed(1)}s*`
             : q.ttftMs === undefined
               ? '-'
               : `${(q.ttftMs / 1000).toFixed(1)}s`
@@ -318,10 +359,14 @@ function compare(runs: Run[]) {
   console.log('\nSummary');
   console.log('  version            requests  fresh tokens  first-token wait  turns   quality');
   for (const r of runs) {
-    const fresh = r.requests.reduce((a, q) => a + (q.fresh ?? 0), 0);
-    const wait = r.emulated ? fresh / pp : r.requests.reduce((a, q) => a + (q.ttftMs ?? 0), 0) / 1000;
+    const fresh = sumMeasured(r.requests, 'fresh');
+    const measured = r.emulated ? fresh : sumMeasured(r.requests, 'ttftMs');
+    const wait =
+      measured === undefined
+        ? 'unknown'
+        : `${(measured / (r.emulated ? pp : 1000)).toFixed(1)}s${r.emulated ? '*' : ''}`;
     console.log(
-      `  ${r.label.padEnd(18)} ${String(r.requests.length).padStart(8)}  ${n(fresh).padStart(12)}  ${`${wait.toFixed(1)}s${r.emulated ? '*' : ''}`.padStart(16)}  ${r.turns
+      `  ${r.label.padEnd(18)} ${String(r.requests.length).padStart(8)}  ${n(fresh).padStart(12)}  ${wait.padStart(16)}  ${r.turns
         .map((t) => `${t.seconds}s`)
         .join(' ')
         .padStart(6)}  ${
@@ -339,21 +384,46 @@ function compare(runs: Run[]) {
   console.log(`  ${'request after'.padEnd(26)} ${runs.map((r) => r.label.padStart(14)).join('')}`);
   for (const k of kinds)
     console.log(
-      `  ${k.padEnd(26)} ${runs.map((r) => n(r.requests.filter((q) => q.kind === k).reduce((a, q) => a + (q.fresh ?? 0), 0)).padStart(14)).join('')}`,
+      `  ${k.padEnd(26)} ${runs
+        .map((r) =>
+          n(
+            sumMeasured(
+              r.requests.filter((q) => q.kind === k),
+              'fresh',
+            ),
+          ).padStart(14),
+        )
+        .join('')}`,
     );
 }
 
-/** Start cold: erase what each llama.cpp slot holds (best effort; a server started with --no-slots can't). */
-async function eraseSlots(chatUrl: string) {
+/** A dedicated, idle slot can start cold. Leave other sessions' caches alone. */
+async function resetSlot(chatUrl: string, headers?: HeadersInit): Promise<number | undefined> {
   const origin = chatUrl.replace(/\/v1\/chat\/completions$|\/chat\/completions$/, '');
   try {
-    const res = await realFetch(`${origin}/slots`);
-    if (!res.ok) return console.log('(could not list the server slots: its cache may not start empty)');
-    const slots = (await res.json()) as { id: number }[];
-    for (const sl of slots) await realFetch(`${origin}/slots/${sl.id}?action=erase`, { method: 'POST' });
-    console.log(`(erased ${slots.length} server slot${slots.length === 1 ? '' : 's'}: starting cold)`);
-  } catch {
-    console.log('(could not erase the server slots: its cache may not start empty)');
+    const init = { headers: new Headers(headers), signal: AbortSignal.timeout(5000) };
+    const res = await realFetch(`${origin}/slots`, init);
+    if (!res.ok) throw new Error(`listing slots returned HTTP ${res.status}`);
+    const slots = (await res.json()) as { id: number; is_processing: boolean }[];
+    const selected =
+      args.slot === undefined
+        ? slots.length === 1
+          ? slots[0]
+          : undefined
+        : slots.find((s) => s.id === Number(args.slot));
+    if (!selected || selected.is_processing !== false)
+      throw new Error('select a dedicated idle slot with --slot for a cold comparison');
+    const erased = await realFetch(`${origin}/slots/${selected.id}?action=erase`, {
+      ...init,
+      method: 'POST',
+    });
+    if (!erased.ok) throw new Error(`erasing slot returned HTTP ${erased.status}`);
+    console.log(`(starting cold on slot ${selected.id})`);
+    return selected.id;
+  } catch (err) {
+    if (args.slot !== undefined) throw err;
+    console.log(`(cold start unverified: ${err instanceof Error ? err.message : String(err)})`);
+    return undefined;
   }
 }
 

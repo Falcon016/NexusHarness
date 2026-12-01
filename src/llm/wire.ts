@@ -19,9 +19,11 @@
  */
 import type { Message } from './types.js';
 
+export type ReasoningReplay = boolean | 'all';
+
 export interface WireMode {
-  /** Send the model's reasoning back as `reasoning_content` on its replies since the last user message. */
-  reasoning: boolean;
+  /** Replay no reasoning, the current turn, or all turns as required by the provider. */
+  reasoning: ReasoningReplay;
 }
 
 /** The format from before reasoning was sent back. */
@@ -34,7 +36,9 @@ export type WireMsg = Record<string, unknown>;
  * is anything the user or the harness writes (a note included) and a tool result with images, whose images
  * follow it as a user message. Chat templates drop the reasoning of every reply before such a message.
  */
-export function replayStart(messages: Message[]): number {
+export function replayStart(messages: Message[], reasoning: ReasoningReplay = true): number {
+  if (reasoning === 'all') return 0;
+  if (!reasoning) return messages.length;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
     if (
@@ -49,7 +53,7 @@ export function replayStart(messages: Message[]): number {
 }
 
 export function toWireMessages(messages: Message[], mode: WireMode = PLAIN_WIRE): WireMsg[] {
-  const start = mode.reasoning ? replayStart(messages) : Infinity;
+  const start = replayStart(messages, mode.reasoning);
   return messages.flatMap((m, i) => toWire(m, i >= start));
 }
 

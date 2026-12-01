@@ -1,3 +1,4 @@
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { compact } from '../src/agent/compaction.js';
@@ -41,6 +42,16 @@ describe('session tree', () => {
     ]);
     expect(reloaded.childrenOf(a1).length).toBe(2); // both branches still exist
     expect(Session.list(dir)).toHaveLength(1);
+  });
+
+  it.each(['complete', 'torn'])('resumes after an unterminated %s record', (kind) => {
+    const session = Session.create(ws.dir, ws.dir);
+    session.append(user('first'));
+    const file = session.filePath!;
+    if (kind === 'complete') writeFileSync(file, readFileSync(file, 'utf8').trimEnd());
+    else appendFileSync(file, '{"type":"message",');
+    Session.load(file).append(user('resumed'));
+    expect(Session.load(file).messages()).toEqual([user('first'), user('resumed')]);
   });
 
   it('compacts old history into a summary and keeps the recent tail intact', async () => {

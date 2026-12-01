@@ -21,7 +21,11 @@ export function oneLine(text: string, max = 80): string {
 
 /** Conservative token estimate (3.5 chars per token errs high for prose and is close for code). */
 export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 3.5);
+  return estimateTokensFromChars(text.length);
+}
+
+export function estimateTokensFromChars(chars: number): number {
+  return Math.ceil(chars / 3.5);
 }
 
 export function plural(n: number, one: string, many = one + 's'): string {

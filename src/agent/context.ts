@@ -1,6 +1,6 @@
 import type { ContentBlock, Message, ToolSpec } from '../llm/types.js';
-import { replayStart } from '../llm/wire.js';
-import { estimateTokens } from '../util/text.js';
+import { replayStart, type ReasoningReplay } from '../llm/wire.js';
+import { estimateTokens, estimateTokensFromChars } from '../util/text.js';
 
 /** Compaction always triggers at or before this fraction of the context window. Not configurable above it. */
 export const COMPACT_THRESHOLD_MAX = 0.8;
@@ -11,10 +11,9 @@ export const MIN_REPLY_TOKENS = 256;
 
 export interface EstimateOptions {
   /**
-   * Whether the model's reasoning since the last user message is in the prompt (Provider.promptReasoning).
-   * Reasoning from before it never is: templates drop it.
+   * Reasoning included by the selected provider/template, as reported by Provider.promptReasoning.
    */
-  reasoning?: boolean;
+  reasoning?: ReasoningReplay;
   /** Count only messages from this index on (the turn is still worked out from the whole conversation). */
   from?: number;
   /** Count only messages before this index. */
@@ -23,12 +22,11 @@ export interface EstimateOptions {
 
 /** Tokens of reasoning the prompt holds for messages[from, to) (see EstimateOptions). */
 export function reasoningTokens(messages: Message[], opts: EstimateOptions = {}): number {
-  if (opts.reasoning === false) return 0;
-  const turn = replayStart(messages);
+  const turn = replayStart(messages, opts.reasoning);
   let chars = 0;
   for (let i = Math.max(turn, opts.from ?? 0); i < (opts.to ?? messages.length); i++)
     for (const b of messages[i]!.content) if (b.type === 'thinking') chars += b.text.length;
-  return chars ? estimateTokens('x'.repeat(chars)) : 0;
+  return estimateTokensFromChars(chars);
 }
 
 export function estimateMessages(messages: Message[], opts: EstimateOptions = {}): number {
@@ -36,11 +34,11 @@ export function estimateMessages(messages: Message[], opts: EstimateOptions = {}
   // Reasoning counts only where it is sent: since the last user message, and only when the model gets it back.
   // Counting reasoning that is never sent (thousands of tokens a step, over a long task) made the context look
   // far fuller than it was and compacted too early.
-  const turn = opts.reasoning === false ? Infinity : replayStart(messages);
+  const turn = replayStart(messages, opts.reasoning);
   const from = opts.from ?? 0;
   const to = opts.to ?? messages.length;
-  for (const [i, m] of messages.entries()) {
-    if (i < from || i >= to) continue;
+  for (let i = from; i < to; i++) {
+    const m = messages[i]!;
     for (const b of m.content) {
       if (b.type === 'text') chars += b.text.length;
       else if (b.type === 'thinking') chars += i >= turn ? b.text.length : 0;
@@ -50,7 +48,7 @@ export function estimateMessages(messages: Message[], opts: EstimateOptions = {}
     }
     chars += 16; // role / framing overhead
   }
-  return estimateTokens('x'.repeat(chars));
+  return estimateTokensFromChars(chars);
 }
 
 export function estimateSpecs(tools: ToolSpec[]): number {

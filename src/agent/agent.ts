@@ -1,3 +1,4 @@
+import type { ReasoningReplay } from '../llm/wire.js';
 import type { Config } from '../config/schema.js';
 import { assemble } from '../llm/assemble.js';
 import type { ResolvedModel } from '../llm/registry.js';
@@ -518,7 +519,7 @@ export class Agent {
   async aside(prompt: string, maxTokens: number, signal?: AbortSignal): Promise<string> {
     const m = this.o.model;
     const sig = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(120_000)]);
-    await m.provider.thinkingInfo?.(m.model, sig).catch(() => undefined);
+    await m.provider.thinkingInfo?.(m.model, sig, this.o.tools.size > 0).catch(() => undefined);
     const r = await assemble(
       m.provider.stream({
         model: m.model,
@@ -619,7 +620,9 @@ export class Agent {
       this.drainSteering();
       // How this model's template treats a turn decides what the prompt holds (llm/wire.ts), so the context is
       // measured after it is known. Asked once per model; later calls are answered from memory.
-      await this.o.model.provider.thinkingInfo?.(this.o.model.model, signal).catch(() => undefined);
+      await this.o.model.provider
+        .thinkingInfo?.(this.o.model.model, signal, this.o.tools.size > 0)
+        .catch(() => undefined);
       // The chat is held here, before anything is sent, until the context fits.
       await this.ensureRoom(signal);
       if (this.steering.length) {
@@ -721,7 +724,6 @@ export class Agent {
       }
       const { message, stopReason, badToolCalls } = result;
       if (message.content.length) this.o.session.append(message, this.id);
-      this.noteReported(result.usage, message.content.length > 0);
       this.emit({ type: 'assistant', message });
 
       const calls = message.content.filter(
@@ -880,9 +882,9 @@ export class Agent {
   }
 
   /** Whether the model's reasoning in the current turn goes back to it (llm/wire.ts); assumed when unknown. */
-  private promptReasoning(): boolean {
+  private promptReasoning(hasTools: boolean) {
     const m = this.o.model;
-    return m.provider.promptReasoning?.(m.model) ?? true;
+    return m.provider.promptReasoning?.(m.model, hasTools) ?? true;
   }
 
   /**
@@ -891,10 +893,9 @@ export class Agent {
    * from the user ends the turn, and templates drop its reasoning), and with what was added since, counted the
    * way it will be sent: the reply just generated keeps its reasoning only if it goes back to the model.
    */
-  private promptTokens(): number {
-    const msgs = this.view();
-    const reasoning = this.promptReasoning();
-    const fixed = estimateTokens(this.o.system()) + estimateSpecs(this.o.tools.specs());
+  private promptTokens(msgs = this.view(), system = this.o.system(), tools = this.o.tools.specs()): number {
+    const reasoning = this.promptReasoning(tools.length > 0);
+    const fixed = estimateTokens(system) + estimateSpecs(tools);
     const est = fixed + estimateMessages(msgs, { reasoning });
     const r = this.reported;
     if (r && msgs.length >= r.messages) {
@@ -907,21 +908,18 @@ export class Agent {
     return est;
   }
 
-  /** `replied`: the reply was added to the conversation (it is not part of the reported prompt). */
-  private noteReported(u: Usage, replied: boolean): void {
+  /** Bind usage to the exact prefix sent, before sanitization can synthesize a pending tool result. */
+  private noteReported(u: Usage, sent: Message[], reasoning: ReasoningReplay): void {
     const prompt = u.inputTokens + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
     // Some local servers omit usage; without it we keep estimating.
     if (prompt <= 0) {
       this.reported = undefined;
       return;
     }
-    const msgs = this.view();
-    const messages = msgs.length - (replied ? 1 : 0);
-    const sent = msgs.slice(0, messages);
     this.reported = {
       tokens: prompt,
-      messages,
-      reasoning: reasoningTokens(sent, { reasoning: this.promptReasoning() }),
+      messages: sent.length,
+      reasoning: reasoningTokens(sent, { reasoning }),
     };
   }
 
@@ -1092,7 +1090,10 @@ export class Agent {
   private async callModel(signal: AbortSignal) {
     const m = this.o.model;
     const { window } = this.limits();
-    const used = this.promptTokens();
+    const messages = this.view();
+    const tools = this.o.tools.specs();
+    const system = this.o.system();
+    const used = this.promptTokens(messages, system, tools);
     // As much output as the window holds on top of the prompt (less a margin for estimation error), unless the
     // config or the provider's own ceiling asks for less. With no known window, the server decides.
     let room = window > 0 ? window - used - Math.max(256, Math.floor(window * 0.01)) : Infinity;
@@ -1113,7 +1114,9 @@ export class Agent {
     const tcfg = this.o.config.reasoning;
     // Asked once per model (later calls are answered from memory). Besides the reasoning switch, it tells the
     // provider how this model's template treats a turn, which decides how the conversation is sent (llm/wire.ts).
-    const info = await m.provider.thinkingInfo?.(m.model, signal).catch(() => undefined);
+    const info = await m.provider
+      .thinkingInfo?.(m.model, signal, this.o.tools.size > 0)
+      .catch(() => undefined);
     const budget = this.wrapping
       ? { tokens: undefined, key: false }
       : stepBudget(tcfg, this.o.config.reasoningEffort, info?.switch, this.keyStep);
@@ -1140,11 +1143,12 @@ export class Agent {
           '"sampling" in your config (docs/reasoning.md).',
       });
     }
+    const reasoning = m.provider.promptReasoning?.(m.model, tools.length > 0) ?? true;
     const stream = m.provider.stream({
       model: m.model,
-      system: this.o.system(),
-      messages: this.view(),
-      tools: this.o.tools.specs(),
+      system,
+      messages,
+      tools,
       ...(maxTokens ? { maxTokens } : {}),
       ...(this.o.config.thinkingBudget ? { thinkingBudget: this.o.config.thinkingBudget } : {}),
       ...(effort ? { reasoningEffort: effort } : {}),
@@ -1169,6 +1173,7 @@ export class Agent {
         },
       },
     );
+    if (this.o.model === m) this.noteReported(r.usage, messages, reasoning);
     this.totalUsage.inputTokens += r.usage.inputTokens + (r.usage.cacheReadTokens ?? 0);
     this.totalUsage.outputTokens += r.usage.outputTokens;
     this.contextTokens =

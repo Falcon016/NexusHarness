@@ -10,12 +10,13 @@ import type { AgentEvent } from '../src/agent/agent.js';
 import { estimateMessages } from '../src/agent/context.js';
 import { buildBody, OpenAICompatProvider } from '../src/llm/openai.js';
 import { templateTraits, wireMode, type ThinkingInfo } from '../src/llm/thinking.js';
+import { assemble } from '../src/llm/assemble.js';
 import type { Message, StreamRequest } from '../src/llm/types.js';
 import { PLAIN_WIRE, replayStart, toWireMessages, type WireMsg } from '../src/llm/wire.js';
 import { readTool } from '../src/tools/fs-tools.js';
 import { ToolRegistry } from '../src/tools/registry.js';
 import { readingDetails } from '../src/tui/activity.js';
-import { makeAgent, testConfig, tmpWorkspace } from './helpers.js';
+import { callTool, makeAgent, say, ScriptedProvider, testConfig, tmpWorkspace } from './helpers.js';
 import { LlamaEmulator, type ScriptedReply, type ServedRequest } from './support/llama-emulator.js';
 
 let ws: ReturnType<typeof tmpWorkspace>;
@@ -377,4 +378,102 @@ describe('progress display', () => {
     expect(readingDetails({ total: 5000, cached: 0, processed: 0 })).toEqual(['0 of 5k new tokens (0%)']);
     expect(readingDetails({ total: 900, cached: 900, processed: 900 })).toEqual(['900 tokens', '900 cached']);
   });
+});
+
+it('calibrates context against the sent prompt before a tool call creates a synthetic result', async () => {
+  const call = callTool('w', 'write', { path: 'report.txt', content: 'a'.repeat(7000) });
+  const provider = new ScriptedProvider([
+    [
+      { type: 'thinking', delta: 'r'.repeat(14000) },
+      ...call.slice(0, -1),
+      { type: 'usage', usage: { inputTokens: 22000, outputTokens: 6000 } },
+      { type: 'done', stopReason: 'tool_use' },
+    ],
+    say('done'),
+  ]);
+  const { agent, events } = makeAgent(ws.dir, provider, {
+    config: {
+      loopDetection: false,
+      reasoning: { mode: 'always' },
+    },
+  });
+  await agent.run('write the report');
+  expect(provider.requests).toHaveLength(2);
+  const sent = provider.requests[0]!.messages.length;
+  const next = provider.requests[1]!.messages;
+  expect(contexts(events)[1]).toBe(22000 + estimateMessages(next, { from: sent }));
+});
+
+it('discovers tool and chat templates independently and caches both', async () => {
+  const chat = new LlamaEmulator({ template: QWEN3, replies: [] });
+  const tools = new LlamaEmulator({ template: QWEN35, replies: [] });
+  let renders = 0;
+  const provider = new OpenAICompatProvider({
+    id: 'local',
+    baseUrl: 'http://localhost/v1',
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('/props'))
+        return Response.json({ chat_template: QWEN3, chat_template_tool_use: QWEN35 });
+      const body = JSON.parse(String(init?.body));
+      renders++;
+      if (body.tools) expect(body.tools[0].function.name).toBe('ls');
+      return Response.json({
+        prompt: (body.tools ? tools : chat).render(body.messages, body.chat_template_kwargs, body.tools),
+      });
+    },
+  });
+  await Promise.all([true, false].map((hasTools) => provider.thinkingInfo('dual', undefined, hasTools)));
+  expect(provider.promptReasoning('dual', true)).toBe(true);
+  expect(provider.promptReasoning('dual', false)).toBe(false);
+  const initial = renders;
+  await provider.thinkingInfo('dual');
+  expect(renders).toBe(initial);
+});
+
+it('retries discovery after a user cancels the initial probe', async () => {
+  const emu = new LlamaEmulator({ template: QWEN35, replies: [] });
+  const provider = new OpenAICompatProvider({
+    id: 'local',
+    baseUrl: 'http://local/v1',
+    fetchImpl: emu.fetch,
+  });
+  await provider.thinkingInfo('m', AbortSignal.abort());
+  await provider.thinkingInfo('m');
+  expect(provider.promptReasoning('m')).toBe(true);
+});
+
+it('preserves required DeepSeek reasoning across multiple turns when tools are supplied', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const provider = new OpenAICompatProvider({
+    id: 'custom',
+    baseUrl: 'https://api.deepseek.com/v1',
+    fetchImpl: async (url, init) => {
+      expect(String(url)).toBe('https://api.deepseek.com/v1/chat/completions');
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      if (body.tools && !body.messages.some((m: WireMsg) => m.reasoning_content === 'old reasoning'))
+        return new Response('missing reasoning_content', { status: 400 });
+      return new Response('data: [DONE]\n\n');
+    },
+  });
+  await provider.thinkingInfo('test');
+  const opts = { model: 'test', messages: history, system: 's', thinking: false as const };
+  await assemble(
+    provider.stream({ ...opts, tools: [{ name: 'read', description: 'read file', inputSchema: {} }] }),
+  );
+  await assemble(provider.stream({ ...opts, tools: [] }));
+  const wire = bodies[0]!.messages as WireMsg[];
+  expect(wire.map((m) => m.reasoning_content).filter(Boolean)).toEqual([
+    'old reasoning',
+    'reasoning one',
+    'reasoning two',
+  ]);
+  expect(bodies[0]!.thinking).toEqual({ type: 'disabled' });
+  expect(JSON.stringify(bodies[1]!.messages)).not.toContain('reasoning_content');
+  expect(provider.promptReasoning('test', true)).toBe('all');
+  expect(provider.promptReasoning('test', false)).toBe(false);
+  const oldTurn = [user('one'), step('x'.repeat(14000), 'a'), result('a'), user('two')];
+  expect(
+    estimateMessages(oldTurn, { reasoning: 'all' }) - estimateMessages(oldTurn, { reasoning: true }),
+  ).toBe(4000);
 });

@@ -130,6 +130,16 @@ export function offFields(sw: ThinkingSwitch): {
   }
 }
 
+/** Match the tool used in both template probes so llama.cpp selects its tool-use template. */
+export const PROBE_TOOL = {
+  type: 'function',
+  function: {
+    name: 'ls',
+    description: 'List files at a path.',
+    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+  },
+};
+
 /** A short conversation with a tool call, ending in a marked user message. */
 const MARK = 'zq-cache-check-7f3a';
 export const PROBE_MESSAGES = [
