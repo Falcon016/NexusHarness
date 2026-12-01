@@ -9,8 +9,6 @@ import {
   offFields,
   PROBE_MESSAGES,
   PROBE_TOOL,
-  templateTraits,
-  wireMode,
   type ThinkingInfo,
   type ThinkingSwitch,
 } from './thinking.js';
@@ -120,13 +118,10 @@ export class OpenAICompatProvider implements Provider {
         return undefined;
       }
     };
-    // What the template does with reasoning, which decides the wire format (llm/wire.ts).
-    const [traits, on, off] = await Promise.all([
-      templateTraits((messages) => apply(messages)),
-      sw === 'unknown' ? undefined : apply(PROBE_MESSAGES),
-      sw === 'unknown' ? undefined : apply(PROBE_MESSAGES, offFields(sw).kwargs),
-    ]);
-    return { ...base, ...(traits ? { traits } : {}), cache: cacheVerdict(on, off) };
+    if (sw === 'unknown') return base;
+    // Render the same conversation with reasoning on and off, and see where they part.
+    const [on, off] = await Promise.all([apply(PROBE_MESSAGES), apply(PROBE_MESSAGES, offFields(sw).kwargs)]);
+    return { ...base, cache: cacheVerdict(on, off) };
   }
 
   private headers(): Record<string, string> {
@@ -136,15 +131,15 @@ export class OpenAICompatProvider implements Provider {
     };
   }
 
-  /** Whether the model's reasoning in the current turn goes back to it in the prompt (see llm/wire.ts). */
-  promptReasoning(model: string, hasTools = true): WireMode['reasoning'] {
-    if (this.deepSeek) return hasTools ? 'all' : false;
-    return wireMode(this.thinking.get(this.templateKey(model, hasTools))).reasoning;
+  /**
+   * Which of the model's reasoning goes back to it in the prompt (see llm/wire.ts): none, except on DeepSeek's
+   * API, which requires it during tool use. Local servers re-read the history instead, which was faster in practice.
+   */
+  promptReasoning(_model: string, hasTools = true): WireMode['reasoning'] {
+    return this.deepSeek && hasTools ? 'all' : false;
   }
 
   async *stream(req: StreamRequest): AsyncGenerator<StreamEvent> {
-    // What this model's template does with reasoning, once checked (thinkingInfo). Until then, and on servers
-    // other than llama.cpp, the plain format.
     const hasTools = req.tools.length > 0;
     const info = this.thinking.get(this.templateKey(req.model, hasTools));
     const res = await postJsonStream({

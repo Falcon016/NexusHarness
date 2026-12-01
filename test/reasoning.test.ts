@@ -83,9 +83,6 @@ describe("finding each model's reasoning switch", () => {
       reasons: true,
       temperature: 0,
       server: 'llama.cpp',
-      // This stand-in template prints only role and content: it shows no reasoning, and a new message changes
-      // nothing before it.
-      traits: { keepsReasoning: false, plainBreaks: false },
     });
     await p.thinkingInfo('qwen3.8-27b');
     expect(seen.filter((x) => x === 'GET /props')).toHaveLength(1);

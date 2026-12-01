@@ -9,10 +9,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/agent.js';
 import { estimateMessages } from '../src/agent/context.js';
 import { buildBody, OpenAICompatProvider } from '../src/llm/openai.js';
-import { templateTraits, wireMode, type ThinkingInfo } from '../src/llm/thinking.js';
 import { assemble } from '../src/llm/assemble.js';
 import type { Message, StreamRequest } from '../src/llm/types.js';
-import { PLAIN_WIRE, replayStart, toWireMessages, type WireMsg } from '../src/llm/wire.js';
+import { replayStart, toWireMessages, type WireMsg } from '../src/llm/wire.js';
 import { readTool } from '../src/tools/fs-tools.js';
 import { ToolRegistry } from '../src/tools/registry.js';
 import { readingDetails } from '../src/tui/activity.js';
@@ -128,27 +127,17 @@ const contexts = (events: AgentEvent[]) =>
     .flatMap((e, i) => (e.type === 'request' ? [events[i + 1]] : []))
     .map((e) => (e?.type === 'context' ? e.tokens : NaN));
 const hasReasoning = (r: ServedRequest) => r.messages.some((m) => 'reasoning_content' in m);
-const info = (traits: ThinkingInfo['traits']): ThinkingInfo => ({
-  switch: 'enable_thinking',
-  cache: 'safe',
-  server: 'llama.cpp',
-  ...(traits ? { traits } : {}),
-});
-
-describe('reading each template', () => {
+describe('no reasoning goes back to a local server, whatever its template', () => {
   it.each([
-    ['Qwen 3.5', QWEN35, { keepsReasoning: true, plainBreaks: true }, { reasoning: true }],
-    ['Qwen 3', QWEN3, { keepsReasoning: true, plainBreaks: false }, PLAIN_WIRE],
-    ['gpt-oss', GPT_OSS, { keepsReasoning: false }, PLAIN_WIRE],
-  ])('%s', async (_, tmpl, traits, wire) => {
-    const emu = new LlamaEmulator({ template: tmpl, replies: [] });
-    const t = await templateTraits(async (m) => emu.render(m as WireMsg[]));
-    expect(t).toMatchObject(traits);
-    expect(wireMode(info(t))).toEqual(wire);
-    // Not llama.cpp, or not checked: always the plain format.
-    const { server: _s, ...elsewhere } = info(t);
-    expect(wireMode(elsewhere)).toEqual(PLAIN_WIRE);
-    expect(wireMode(undefined)).toEqual(PLAIN_WIRE);
+    ['Qwen 3.5', QWEN35],
+    ['Qwen 3', QWEN3],
+    ['gpt-oss', GPT_OSS],
+  ])('%s', async (_, tmpl) => {
+    const { served } = await run(tmpl);
+    expect(served).toHaveLength(7);
+    expect(served.some(hasReasoning)).toBe(false);
+    // The answer still has what it needs from the first file it read.
+    expect(served[NEW_TURN]!.prompt).toContain(`release codename: ${CODENAME}`);
   });
 });
 
@@ -195,46 +184,14 @@ describe('Qwen 3: reasoning is not sent back, so a turn renders the same all thr
   });
 });
 
-describe('Qwen 3.5: reasoning goes back on the replies since the last user message', () => {
-  it('each tool result extends the cached prompt exactly, reasoning included', async () => {
+describe('Qwen 3.5: the template, not the harness, rewrites the turn', () => {
+  it('at a wrap-up note the turn changes at its first reply, as it did before #39', async () => {
     const { served } = await run(QWEN35);
-    expect(served).toHaveLength(7);
-    for (const i of [1, 2]) {
-      expect(served[i]!.firstChange).toBeGreaterThanOrEqual(served[i - 1]!.prompt.length + 2900);
-      expect(served[i]!.prompt).toContain(SCRIPT[i - 1]!.reasoning);
-    }
-  });
-
-  it('at a wrap-up note the template rewrites the turn whatever is sent, no earlier than with the plain format', async () => {
-    const { emu, served } = await run(QWEN35);
-    const plain = (r: ServedRequest) =>
-      emu.render(
-        r.messages.map((m) =>
-          Object.fromEntries(Object.entries(m).filter(([k]) => k !== 'reasoning_content')),
-        ),
-        r.kwargs,
-      );
-    // Qwen 3.5 drops the turn's <think> blocks, empty ones too, at any user message: either way the prompt
-    // changes right at the turn's first reply.
+    // Qwen 3.5 gives each reply in the turn an empty <think></think> and drops them at any user message.
     const firstReply = (p: string) => p.indexOf('<|im_start|>assistant\n') + '<|im_start|>assistant\n'.length;
-    // (Within a few characters: "<think>" and "<tool_call>" share their first two.)
-    const at = (a: string, b: string) => firstDiff(a, b) - firstReply(a);
-    expect(at(served[OVER]!.prompt, served[WRAPPED]!.prompt)).toBeLessThan(4);
-    expect(at(plain(served[OVER]!), plain(served[WRAPPED]!))).toBeLessThan(4);
-    expect(at(served[OVER]!.prompt, served[WRAPPED]!.prompt)).toBeGreaterThanOrEqual(0);
-    // The note is a user message: no reasoning from before it is sent after it.
-    expect(hasReasoning(served[WRAPPED]!)).toBe(false);
-  });
-
-  it('on a new message, last turn’s reasoning is neither sent nor counted', async () => {
-    const { served, events } = await run(QWEN35);
-    const next = served[NEW_TURN]!;
-    for (const r of SCRIPT.slice(0, 5)) expect(next.prompt).not.toContain(r.reasoning);
-    expect(hasReasoning(next)).toBe(false);
-    expect(next.prompt).toContain(`release codename: ${CODENAME}`);
-    // The context measured before that request leaves out the reasoning the request did not send.
-    const ctx = contexts(events);
-    expect(ctx[NEW_TURN]).toBeLessThan(ctx[AFTER_IMAGE]!);
+    const at = firstDiff(served[OVER]!.prompt, served[WRAPPED]!.prompt) - firstReply(served[OVER]!.prompt);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(at).toBeLessThan(4);
   });
 });
 
@@ -422,8 +379,13 @@ it('discovers tool and chat templates independently and caches both', async () =
       });
     },
   });
-  await Promise.all([true, false].map((hasTools) => provider.thinkingInfo('dual', undefined, hasTools)));
-  expect(provider.promptReasoning('dual', true)).toBe(true);
+  const [withTools, chatOnly] = await Promise.all(
+    [true, false].map((hasTools) => provider.thinkingInfo('dual', undefined, hasTools)),
+  );
+  expect(withTools!.server).toBe('llama.cpp');
+  expect(chatOnly!.server).toBe('llama.cpp');
+  // Either way, no reasoning goes back to a local server.
+  expect(provider.promptReasoning('dual', true)).toBe(false);
   expect(provider.promptReasoning('dual', false)).toBe(false);
   const initial = renders;
   await provider.thinkingInfo('dual');
@@ -438,8 +400,8 @@ it('retries discovery after a user cancels the initial probe', async () => {
     fetchImpl: emu.fetch,
   });
   await provider.thinkingInfo('m', AbortSignal.abort());
-  await provider.thinkingInfo('m');
-  expect(provider.promptReasoning('m')).toBe(true);
+  const info = await provider.thinkingInfo('m');
+  expect(info).toMatchObject({ server: 'llama.cpp', switch: 'enable_thinking' });
 });
 
 it('preserves required DeepSeek reasoning across multiple turns when tools are supplied', async () => {
