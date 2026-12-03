@@ -4,6 +4,12 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Final bug pass.**
+  - A server that ignores reasoning budgets is remembered per model: after a switch to another model or server
+    (`/model`, mesh failover), the new one is asked to keep budgets again instead of being skipped.
+  - Dependencies: `cross-spawn` (used to start MCP servers; command injection on Windows, critical) and
+    `@hono/node-server` (moderate) updated to patched versions through the MCP SDK. `npm audit` is clean.
+  - `string-width`, which the TUI tests import, is now a listed dev dependency instead of relying on Ink's.
 - **Faster "Reading the conversation" on local servers.**
   - **llama.cpp keeps the reasoning budget itself.** Each step's budget goes with the request
     (`reasoning_budget_tokens`): at it, the server closes the reasoning with a line that moves the model on, and
