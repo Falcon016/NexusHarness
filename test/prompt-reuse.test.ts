@@ -63,7 +63,7 @@ const SCRIPT: ScriptedReply[] = [
   { reasoning: thought('plan', 3000), calls: [{ name: 'read', arguments: { path: 'config.txt' } }] },
   { reasoning: thought('second', 3000), calls: [{ name: 'read', arguments: { path: 'app.js' } }] },
   { reasoning: thought('third', 3000), calls: [{ name: 'read', arguments: { path: 'util.js' } }] },
-  { reasoning: thought('overlong', 9000), calls: [{ name: 'read', arguments: { path: 'shot.png' } }] },
+  { reasoning: thought('overlong', 12000), calls: [{ name: 'read', arguments: { path: 'shot.png' } }] },
   { reasoning: thought('answer', 600), content: `The release codename is ${CODENAME}.` },
   { reasoning: thought('again', 400), content: `It is still ${CODENAME}.` },
 ];
@@ -85,17 +85,32 @@ async function run(
     unknownServer?: boolean;
     /** An older llama.cpp, which ignores `reasoning_budget_tokens`: the harness stops reasoning itself. */
     oldServer?: boolean;
+    /** Characters per token where the server cuts reasoning at the budget (see LlamaEmulator). */
+    charsPerToken?: number;
+    /** Hold the template check until this resolves (a server still loading the model). */
+    holdCheck?: Promise<void>;
   } = {},
 ) {
   files();
-  const emu = new LlamaEmulator({ template: tmpl, replies: SCRIPT, reasoningBudget: !opts.oldServer });
+  const emu = new LlamaEmulator({
+    template: tmpl,
+    replies: SCRIPT,
+    reasoningBudget: !opts.oldServer,
+    ...(opts.charsPerToken ? { charsPerToken: opts.charsPerToken } : {}),
+  });
   const fetchImpl = (async (u: string | URL | Request, init?: RequestInit) => {
     const path = new URL(u instanceof Request ? u.url : u).pathname;
+    if (opts.holdCheck && !path.endsWith('/chat/completions')) await opts.holdCheck;
     // Some other OpenAI-compatible server: no /props, no /apply-template.
     if (opts.unknownServer && !path.endsWith('/chat/completions')) return new Response('', { status: 404 });
     return emu.fetch(u, init);
   }) as typeof fetch;
-  const provider = new OpenAICompatProvider({ id: 'local', baseUrl: 'http://llama.local/v1', fetchImpl });
+  const provider = new OpenAICompatProvider({
+    id: 'local',
+    baseUrl: 'http://llama.local/v1',
+    fetchImpl,
+    probeWait: 20,
+  });
   const { agent, events } = makeAgent(ws.dir, provider, {
     tools: new ToolRegistry().register(readTool),
     // Routine steps may reason 1000 tokens (4000 characters): the fourth step goes over.
@@ -254,6 +269,79 @@ describe('a reasoning budget on current llama.cpp: the server keeps it', () => {
     await agent.run('Read app.js again.');
     expect(current.served.length).toBeGreaterThan(0);
     expect(current.served.every((r) => r.budget !== undefined && !r.aborted)).toBe(true);
+  });
+
+  it('reasoning of long tokens (indented code) that the server cut at its budget is not taken for an ignored budget', async () => {
+    // 10 characters a token: the server's cut comes at 10,000 characters, past where 1.5 times the budget counted
+    // in characters would have stopped it and concluded the server ignores budgets.
+    const { served, events } = await run(QWEN35, { charsPerToken: 10 });
+    expect(served.some((r) => r.aborted)).toBe(false);
+    expect(served[OVER]!.reply.reasoning).toContain(BUDGET_MESSAGE);
+    expect(served.slice(1).every((r) => r.budget !== undefined)).toBe(true);
+    expect(events.some((e) => e.type === 'status' && /doesn't keep reasoning budgets/.test(e.text))).toBe(
+      false,
+    );
+  });
+
+  it('a template check that is slow (a model still loading) does not hold requests, and is used once done', async () => {
+    let release = () => {};
+    const holdCheck = new Promise<void>((r) => (release = r));
+    const emu = new LlamaEmulator({ template: QWEN35, replies: [] });
+    const provider = new OpenAICompatProvider({
+      id: 'l',
+      baseUrl: 'http://l/v1',
+      probeWait: 20,
+      fetchImpl: (async (u: string | URL | Request, init?: RequestInit) => {
+        await holdCheck;
+        return emu.fetch(u, init);
+      }) as typeof fetch,
+    });
+    // The first request waits briefly, then goes out as to an unknown server; the next does not wait at all.
+    expect(await provider.thinkingInfo('m')).toMatchObject({ switch: 'unknown' });
+    const t = performance.now();
+    expect(await provider.thinkingInfo('m')).toMatchObject({ switch: 'unknown' });
+    expect(performance.now() - t).toBeLessThan(15);
+    expect(provider.keepsBudget('m')).toBe(false);
+    // The check carries on, and once done it is used: no minute-long wait before asking again.
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await provider.thinkingInfo('m')).toMatchObject({
+      server: 'llama.cpp',
+      switch: 'enable_thinking',
+    });
+    expect(provider.keepsBudget('m')).toBe(true);
+  });
+
+  it('a session that starts while the check is slow gets server budgets as soon as it is done', async () => {
+    files();
+    let release = () => {};
+    const holdCheck = new Promise<void>((r) => (release = r));
+    const emu = new LlamaEmulator({ template: QWEN35, replies: SCRIPT });
+    const provider = new OpenAICompatProvider({
+      id: 'l',
+      baseUrl: 'http://l/v1',
+      probeWait: 20,
+      fetchImpl: (async (u: string | URL | Request, init?: RequestInit) => {
+        if (!new URL(String(u)).pathname.endsWith('/chat/completions')) await holdCheck;
+        return emu.fetch(u, init);
+      }) as typeof fetch,
+    });
+    const { agent } = makeAgent(ws.dir, provider, {
+      tools: new ToolRegistry().register(readTool),
+      config: {
+        reasoning: { ...testConfig().reasoning, mode: 'adaptive', routineBudget: 1000, keyBudget: 4096 },
+      },
+    });
+    await agent.run(
+      'Read config.txt, app.js, util.js and look at shot.png. Then tell me the release codename.',
+    );
+    const before = emu.served.length;
+    expect(emu.served.every((r) => r.budget === undefined)).toBe(true);
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    await agent.run('What was the codename again? Answer from what you read.');
+    expect(emu.served.length).toBeGreaterThan(before);
+    expect(emu.served.slice(before).every((r) => r.budget !== undefined && r.progress)).toBe(true);
   });
 
   it('sends the budget only when told the server keeps it', () => {

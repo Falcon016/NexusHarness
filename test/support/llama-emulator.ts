@@ -118,6 +118,11 @@ export interface EmulatorOptions {
    * cut there, with `reasoning_budget_message`, and the reply goes on (common_reasoning_budget in sampling).
    */
   reasoningBudget?: boolean;
+  /**
+   * Characters per token where the server cuts reasoning at its budget (4 by default). More stands for reasoning
+   * of indented code, where one token can be a long run of spaces.
+   */
+  charsPerToken?: number;
 }
 
 const MIN_STEP = 8192 * 4;
@@ -215,8 +220,12 @@ export class LlamaEmulator {
     const asked = body.reasoning_budget_tokens;
     if (typeof asked === 'number') {
       served.budget = asked;
-      if (this.o.reasoningBudget !== false && reply.reasoning && tokens(reply.reasoning.length) > asked)
-        reply.reasoning = `${reply.reasoning.slice(0, asked * 4)}${String(body.reasoning_budget_message ?? '')}`;
+      if (
+        this.o.reasoningBudget !== false &&
+        reply.reasoning &&
+        reply.reasoning.length > asked * (this.o.charsPerToken ?? 4)
+      )
+        reply.reasoning = `${reply.reasoning.slice(0, asked * (this.o.charsPerToken ?? 4))}${String(body.reasoning_budget_message ?? '')}`;
     }
     served.reply = reply;
     this.slot = prompt;
