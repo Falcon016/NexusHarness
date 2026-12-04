@@ -139,6 +139,32 @@ describe('budgets', () => {
     expect(seen).toHaveLength(2);
   });
 
+  it("stops watching once the server's budget line closed the reasoning, even split across chunks", async () => {
+    const events = (parts: StreamEvent[]) =>
+      (async function* () {
+        yield* parts;
+      })();
+    const line = "I've thought about this enough; I'll act on it now.";
+    const parts: StreamEvent[] = [
+      { type: 'thinking', delta: 'y'.repeat(4 * 90) },
+      { type: 'thinking', delta: `\n\n${line.slice(0, 20)}` },
+      { type: 'thinking', delta: `${line.slice(20)}\n` },
+      // Counted in characters this is far past the limit, but the server has already closed the reasoning.
+      { type: 'thinking', delta: 'z'.repeat(4 * 200) },
+    ];
+    let stopped = 0;
+    const seen: StreamEvent[] = [];
+    for await (const e of watchBudget(events(parts), 100, () => stopped++, 100, line)) seen.push(e);
+    expect(stopped).toBe(0);
+    expect(seen).toHaveLength(4);
+    // Without the line, the same reasoning is stopped.
+    await expect(
+      (async () => {
+        for await (const _ of watchBudget(events([parts[0]!, parts[3]!]), 100, () => stopped++, 100, line));
+      })(),
+    ).rejects.toBeInstanceOf(ThinkingBudget);
+  });
+
   it('hands the model the end of its own reasoning, from a sentence start', () => {
     const reasoning = 'First I list the files. '.repeat(80) + 'So the bug is in parse(). I will fix line 12.';
     const note = wrapUpNote(new ThinkingBudget(reasoning, 512));
