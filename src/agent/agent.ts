@@ -326,8 +326,11 @@ export class Agent {
   private wrapping = false;
   /** The latest request asked the server to keep its reasoning budget (StreamRequest.reasoningBudget). */
   private serverBudget = false;
-  /** The server let reasoning run well past a budget it was asked to keep: the harness keeps budgets itself. */
-  private budgetIgnored = false;
+  /**
+   * Models ("provider/model") whose server let reasoning run well past a budget it was asked to keep: for those
+   * the harness keeps budgets itself. Per model, so a switch to another server asks again.
+   */
+  private budgetIgnored = new Set<string>();
   /** Reasoning on this session's requests, for /thinking. */
   readonly thinkingStats: ThinkingStats = emptyStats();
   /** The budget the latest request had, for the UI. */
@@ -650,7 +653,7 @@ export class Agent {
           if (this.serverBudget) {
             // Asked to keep the budget, the server let the reasoning run on to the backstop: it doesn't keep
             // budgets (an older llama.cpp). From here on the harness stops reasoning at the budget itself.
-            this.budgetIgnored = true;
+            this.budgetIgnored.add(`${this.o.model.providerId}/${this.o.model.model}`);
             this.emit({
               type: 'status',
               text:
@@ -1165,7 +1168,7 @@ export class Agent {
     // the turn at that note, so the server re-read the turn at every wrap-up.
     const serverBudget =
       !thinkingOff &&
-      !this.budgetIgnored &&
+      !this.budgetIgnored.has(`${m.providerId}/${m.model}`) &&
       budget.tokens !== undefined &&
       budget.tokens > 0 &&
       (m.provider.keepsBudget?.(m.model, tools.length > 0) ?? false);

@@ -16,7 +16,7 @@ import { replayStart, toWireMessages, type WireMsg } from '../src/llm/wire.js';
 import { readTool } from '../src/tools/fs-tools.js';
 import { ToolRegistry } from '../src/tools/registry.js';
 import { readingDetails } from '../src/tui/activity.js';
-import { callTool, makeAgent, say, ScriptedProvider, testConfig, tmpWorkspace } from './helpers.js';
+import { callTool, makeAgent, resolved, say, ScriptedProvider, testConfig, tmpWorkspace } from './helpers.js';
 import { LlamaEmulator, type ScriptedReply, type ServedRequest } from './support/llama-emulator.js';
 
 let ws: ReturnType<typeof tmpWorkspace>;
@@ -235,6 +235,25 @@ describe('a reasoning budget on current llama.cpp: the server keeps it', () => {
     expect(events.some((e) => e.type === 'status' && /doesn't keep reasoning budgets/.test(e.text))).toBe(
       true,
     );
+  });
+
+  it('remembers a server that ignores budgets per model: another server is asked again', async () => {
+    const { agent } = await run(QWEN35, { oldServer: true });
+    const current = new LlamaEmulator({
+      template: QWEN35,
+      replies: [
+        { reasoning: thought('fresh', 6000), calls: [{ name: 'read', arguments: { path: 'app.js' } }] },
+      ],
+    });
+    const provider = new OpenAICompatProvider({
+      id: 'other',
+      baseUrl: 'http://other.local/v1',
+      fetchImpl: current.fetch,
+    });
+    agent.setModel({ ...resolved(provider), providerId: 'other', model: 'other-model' });
+    await agent.run('Read app.js again.');
+    expect(current.served.length).toBeGreaterThan(0);
+    expect(current.served.every((r) => r.budget !== undefined && !r.aborted)).toBe(true);
   });
 
   it('sends the budget only when told the server keeps it', () => {
