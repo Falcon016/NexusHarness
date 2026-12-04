@@ -1191,18 +1191,14 @@ export class Agent {
     this.emit({ type: 'context', tokens: used });
     const speed = new SpeedMeter((tps) => this.emit({ type: 'speed', tokensPerSecond: tps }));
     let watched = this.watchToolCalls(speed.watch(stream));
-    // Where the server keeps the budget, this only stops reasoning it let run far past it (a server that
-    // ignores the field), and stops watching once the server has closed the reasoning with its line.
+    // Where the server keeps the budget, this only stops reasoning it let run far past it.
     if (!thinkingOff && budget.tokens !== undefined && budget.tokens > 0)
-      watched = serverBudget
-        ? watchBudget(
-            watched,
-            Math.ceil(budget.tokens * 2.5) + 256,
-            () => own.abort(),
-            budget.tokens,
-            BUDGET_MESSAGE.trim(),
-          )
-        : watchBudget(watched, budget.tokens, () => own.abort());
+      watched = watchBudget(
+        watched,
+        serverBudget ? Math.ceil(budget.tokens * 1.5) + 64 : budget.tokens,
+        () => own.abort(),
+        budget.tokens,
+      );
     const r = await assemble(
       this.o.config.loopDetection ? watchRepeats(watched, () => own.abort()) : watched,
       {

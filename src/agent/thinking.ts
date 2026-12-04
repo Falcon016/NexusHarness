@@ -68,27 +68,19 @@ export const CHARS_PER_TOKEN = 4;
  * Pass a reply through, stopping it once its reasoning passes `limit` tokens (while the reply proper has not
  * started). `stop` aborts the request, so the server stops generating. `budget` is the step's budget, to report
  * (the limit is higher when the server keeps the budget itself and this is only a backstop).
- *
- * `closedBy`: the line a server that keeps the budget writes when it closes the reasoning. Once it appears the
- * server has done the job, and the reasoning is not counted further: counted in characters, reasoning full of
- * indented code (one token per run of spaces) can look far longer than the server's token count.
  */
 export async function* watchBudget(
   stream: AsyncIterable<StreamEvent>,
   limit: number,
   stop: () => void,
   budget = limit,
-  closedBy?: string,
 ): AsyncGenerator<StreamEvent> {
   let reasoning = '';
   let answering = false;
   for await (const e of stream) {
     if (e.type === 'thinking' && !answering) {
       reasoning += e.delta;
-      // The line may arrive split across deltas: look at the end of the reasoning, not just this delta.
-      if (closedBy && reasoning.slice(-(closedBy.length + e.delta.length)).includes(closedBy))
-        answering = true;
-      else if (reasoning.length / CHARS_PER_TOKEN > limit) {
+      if (reasoning.length / CHARS_PER_TOKEN > limit) {
         stop();
         throw new ThinkingBudget(reasoning, budget);
       }

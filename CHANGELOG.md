@@ -4,17 +4,6 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
-- **No more random re-reads.**
-  - **The reasoning budget's backstop no longer mistakes a working server for one that ignores budgets.** It
-    counted reasoning in characters (4 a token), so reasoning full of indented code, where one token can be a long
-    run of spaces, looked far longer than the server's count. The harness then stopped a reply the server was about
-    to close, concluded it ignores budgets, and went back to wrap-up notes (each a re-read of the turn) for the rest
-    of the session. Now it stops counting once the server's budget line appears, and the backstop is at 2.5 times
-    the budget plus 256.
-  - **A slow template check no longer switches the faster path off for a minute.** When the server was still
-    loading the model, the check gave up after 5 seconds and was not asked again for a minute: meanwhile requests
-    went out as to an unknown server (no server budget, so wrap-up notes; no progress). Now it carries on in the
-    background and is used as soon as it is done; only the first request waits, at most 5 seconds.
 - **Final bug pass.**
   - A server that ignores reasoning budgets is remembered per model: after a switch to another model or server
     (`/model`, mesh failover), the new one is asked to keep budgets again instead of being skipped.
@@ -26,7 +15,7 @@ First release of the ground-up rewrite (replaces the earlier turtlebot harness).
     (`reasoning_budget_tokens`): at it, the server closes the reasoning with a line that moves the model on, and
     the reply carries on in the same request. Before, the harness stopped the reply and sent a new request with a
     note; Qwen 3.5's template rewrites the whole turn at a note, so the server re-read the turn at every wrap-up,
-    and the stopped reply was thrown away. A server that ignores the field (an older llama.cpp) is stopped at 2.5
+    and the stopped reply was thrown away. A server that ignores the field (an older llama.cpp) is stopped at 1.5
     times the budget once, and from then on the harness stops reasoning at the budget itself, as before.
   - **No reasoning goes back to local servers.** The model's reasoning is not sent back to llama.cpp or any other
     local server; the server reads part of the history again instead, which was faster in practice. Only

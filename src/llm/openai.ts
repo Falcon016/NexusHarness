@@ -21,15 +21,7 @@ export interface OpenAIOptions {
   apiKey?: string | undefined;
   headers?: Record<string, string> | undefined;
   fetchImpl?: typeof fetch;
-  /** How long a request waits for the model's template check, in ms (default PROBE_WAIT; tests use less). */
-  probeWait?: number;
 }
-
-/** How long a request waits for a model's template check, and how long the check may take in all. */
-const PROBE_WAIT = 5_000;
-const PROBE_CAP = 120_000;
-/** What a request goes out with while the check is still running: as to an unknown server. */
-const UNCHECKED: ThinkingInfo = { switch: 'unknown', cache: 'unverified' };
 
 /** Any OpenAI-compatible /chat/completions endpoint: OpenAI, Ollama, LM Studio, Unsloth Studio, vLLM, OpenRouter... */
 export class OpenAICompatProvider implements Provider {
@@ -43,49 +35,32 @@ export class OpenAICompatProvider implements Provider {
     this.deepSeek = /^https:\/\/api\.deepseek\.com(?::443)?(?:\/|$)/i.test(this.baseUrl);
   }
 
-  /** What each model's template says about switching reasoning off (see thinkingInfo), once known. */
+  /** What each model's template says about switching reasoning off (see thinkingInfo). */
   private thinking = new Map<string, ThinkingInfo>();
-  /** Checks still running. */
-  private probes = new Map<string, Promise<ThinkingInfo>>();
-  /** Checks that took longer than a request should wait: later requests don't wait for them. */
-  private slow = new Set<string>();
+  private thinkingAsked = new Map<string, Promise<ThinkingInfo>>();
 
   /**
    * How this model's reasoning is switched off, read from its chat template, and whether switching keeps the
    * cached conversation. Asked once per model; servers other than llama.cpp give `unknown`.
-   *
-   * A request waits for the check at most PROBE_WAIT ms. A slower check (a server still loading the model) goes
-   * on in the background and is used as soon as it is done; meanwhile requests go out as to an unknown server,
-   * without waiting again. A check that is cancelled, or gets no answer within PROBE_CAP ms, is asked again.
    */
   thinkingInfo(model: string, signal?: AbortSignal, hasTools = true): Promise<ThinkingInfo> {
     const key = this.templateKey(model, hasTools);
-    const known = this.thinking.get(key);
-    if (known) return Promise.resolve(known);
-    let probe = this.probes.get(key);
-    if (!probe) {
-      const cap = AbortSignal.timeout(PROBE_CAP);
-      const probeSignal = signal ? AbortSignal.any([signal, cap]) : cap;
-      probe = this.readThinking(model, hasTools, probeSignal).then((info) => {
-        this.probes.delete(key);
-        if (!probeSignal.aborted) {
+    let p = this.thinkingAsked.get(key);
+    if (!p) {
+      // Bound optional discovery. Retry a timed-out probe after the model has had time to load.
+      const timeout = AbortSignal.timeout(5000);
+      const probeSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      p = this.readThinking(model, hasTools, probeSignal).then((info) => {
+        if (signal?.aborted) this.thinkingAsked.delete(key);
+        else {
           this.thinking.set(key, info);
-          this.slow.delete(key);
+          if (timeout.aborted) setTimeout(() => this.thinkingAsked.delete(key), 60_000).unref();
         }
         return info;
       });
-      this.probes.set(key, probe);
+      this.thinkingAsked.set(key, p);
     }
-    if (this.slow.has(key)) return Promise.resolve(UNCHECKED);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const wait = new Promise<ThinkingInfo>((resolve) => {
-      timer = setTimeout(() => {
-        this.slow.add(key);
-        resolve(UNCHECKED);
-      }, this.opts.probeWait ?? PROBE_WAIT);
-      timer.unref?.();
-    });
-    return Promise.race([probe, wait]).finally(() => clearTimeout(timer));
+    return p;
   }
 
   private templateKey(model: string, hasTools: boolean): string {
