@@ -677,7 +677,12 @@ function renderTop() {
   if (g) {
     const label = g.checking
       ? 'checking…'
-      : { active: `${g.turns}/${g.maxTurns}`, paused: 'paused', met: 'met', impossible: 'stopped' }[g.status];
+      : {
+          active: g.maxTurns ? `${g.turns}/${g.maxTurns}` : `turn ${g.turns}`,
+          paused: 'paused',
+          met: 'met',
+          impossible: 'stopped',
+        }[g.status];
     goal.textContent = `◎ goal ${label} · ${g.condition}`;
     goal.className = g.status;
     goal.title = `Goal (${g.status}): ${g.condition}\n/goal for details, /goal pause, /goal resume, /goal clear`;

@@ -331,6 +331,7 @@ describe('tokens per second', () => {
     const narrow = await draw(60, goal);
     expect(narrow).toContain('◎ goal 3/20');
     expect(narrow).not.toContain('every test');
+    expect(await draw(120, { ...goal, maxTurns: 0 })).toContain('◎ goal turn 3');
     expect(await draw(120, { ...goal, checking: true })).toContain('goal checking…');
     expect(await draw(120, { ...goal, status: 'paused' })).toContain('goal paused');
     expect(await draw(120, { ...goal, status: 'met' })).toContain('goal met');

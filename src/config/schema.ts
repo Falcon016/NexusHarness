@@ -300,12 +300,15 @@ export const configSchema = z.object({
   /** /goal: keep working toward a condition, turn after turn, until a check says it holds (docs/goal.md). */
   goal: z
     .object({
-      /** Turns a goal may start on its own before it pauses for you; /goal resume grants as many again. */
-      maxTurns: z.number().int().min(1).max(500).default(20),
+      /**
+       * Turns a goal may start on its own before it pauses for you (/goal resume grants as many again).
+       * 0, the default: no limit, for long tasks on local models that take many turns.
+       */
+      maxTurns: z.number().int().min(0).default(0),
       /** How long one quality gate (a shell command set with /goal gate) may run, in seconds. */
       gateTimeoutSec: z.number().int().min(5).max(3600).default(300),
     })
-    .default({ maxTurns: 20, gateTimeoutSec: 300 }),
+    .default({ maxTurns: 0, gateTimeoutSec: 300 }),
   // `nacre` is the theme's name from before the rename.
   theme: z.preprocess((v) => (v === 'nacre' ? 'nexus' : v), z.enum(['nexus', 'mono'])).default('nexus'),
   /** Show agents' reasoning in full in the terminal UI (toggle with ctrl+t or /thinking). */

@@ -754,7 +754,7 @@ export function Footer({
     const label = g.checking
       ? `${GLYPH.goal} goal checking…`
       : {
-          active: `${GLYPH.goal} goal ${g.turns}/${g.maxTurns}`,
+          active: `${GLYPH.goal} goal ${g.maxTurns ? `${g.turns}/${g.maxTurns}` : `turn ${g.turns}`}`,
           paused: `${GLYPH.goal} goal paused`,
           met: `${GLYPH.goal} goal met`,
           impossible: `${GLYPH.goal} goal stopped`,

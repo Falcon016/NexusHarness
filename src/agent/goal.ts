@@ -19,7 +19,7 @@ export interface GoalState {
   turns: number;
   /** All the turns it started, over the life of the goal. */
   totalTurns: number;
-  /** Turns the goal may start on its own before it pauses; resuming grants as many again. */
+  /** Turns the goal may start on its own before it pauses; resuming grants as many again. 0: no limit. */
   maxTurns: number;
   /** Turns in a row that ended without a single tool call. */
   idleTurns: number;
@@ -152,7 +152,9 @@ export function describeGoal(g: GoalState, now = Date.now()): string {
     `${state}: ${g.condition}`,
     `Set ${age} ago · ${g.totalTurns} continuation turn${g.totalTurns === 1 ? '' : 's'}` +
       (g.status === 'active' || g.status === 'paused'
-        ? ` · ${g.turns}/${g.maxTurns} of this budget used`
+        ? g.maxTurns
+          ? ` · ${g.turns}/${g.maxTurns} of this budget used`
+          : ' · no turn limit'
         : ''),
   ];
   if (g.gates.length) lines.push(`Gates: ${g.gates.map((c) => `\`${c}\``).join(', ')}`);

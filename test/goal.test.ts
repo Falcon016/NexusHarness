@@ -91,7 +91,23 @@ describe('/goal: keep working until a check says the goal is met', () => {
     expect(p.checks).toHaveLength(2);
   });
 
-  it('pauses when the turn budget is used up, and resume grants another', async () => {
+  it('has no turn limit by default: it keeps going for as many turns as the work takes', async () => {
+    const turns = 30;
+    const p = new GoalProvider(Array.from({ length: turns + 1 }, (_, i) => worked(i)).flat(), [
+      ...Array.from({ length: turns }, (_, i) => verdict('not_met', `still going ${i}`)),
+      verdict('met', 'done'),
+    ]);
+    const { agent, events } = makeAgent(ws.dir, p);
+    agent.startGoal('a long refactor is finished');
+    await agent.settled();
+    expect(agent.goal?.status).toBe('met');
+    expect(agent.goal?.totalTurns).toBe(turns);
+    expect(agent.goal?.maxTurns).toBe(0);
+    const notes = events.flatMap((e) => (e.type === 'goal' && e.message ? [e.message] : []));
+    expect(notes).toContain('Goal not met yet: still going 29 Continuing (turn 30).');
+  });
+
+  it('with a turn limit set, pauses when it is used up, and resume grants another', async () => {
     const p = new GoalProvider(
       [...worked(1), ...worked(2), ...worked(3)],
       [verdict('not_met', 'a'), verdict('not_met', 'b'), verdict('not_met', 'c')],

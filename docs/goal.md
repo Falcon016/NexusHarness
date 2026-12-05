@@ -9,7 +9,8 @@ to work.
 ```
 
 Setting a goal starts work on it at once (or, if a turn is running, steers the goal into it). The footer shows
-`◎ goal 3/20` while it runs: the turns it has started on its own, against its budget.
+`◎ goal turn 3` while it runs: the turns it has started on its own. There is no turn limit: a long task on a local
+model can take as many turns as it needs.
 
 ## How it works
 
@@ -33,13 +34,13 @@ more reading than typing "continue" yourself would.
 
 A paused goal stays set; `/goal resume` carries on.
 
-| Pauses when                                   | Why                                                                 |
-| --------------------------------------------- | ------------------------------------------------------------------- |
-| It used its turn budget (`goal.maxTurns`, 20) | `/goal resume` grants as many again                                 |
-| 3 turns in a row made no tool call            | Talking about the work is not doing it                              |
-| You press Esc (in a turn or during a check)   | You are taking over                                                 |
-| A turn stops on an error, or the check fails  | The server is down or the model cannot answer: no blind retries     |
-| You reopen the session                        | A goal never starts on its own when you come back to a conversation |
+| Pauses when                                                               | Why                                                                 |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| It used its turn budget, if you set one (`goal.maxTurns`, off by default) | `/goal resume` grants as many again                                 |
+| 3 turns in a row made no tool call                                        | Talking about the work is not doing it                              |
+| You press Esc (in a turn or during a check)                               | You are taking over                                                 |
+| A turn stops on an error, or the check fails                              | The server is down or the model cannot answer: no blind retries     |
+| You reopen the session                                                    | A goal never starts on its own when you come back to a conversation |
 
 A message you send while a goal runs is handled as usual (steered into the running turn, or starting one if the
 check is running); the check then looks at the conversation including your message. Approvals are unchanged: a
@@ -86,7 +87,7 @@ Pair a condition with a gate when there is a command that proves it.
 
 ## Settings
 
-| Key                   | Default | Meaning                                            |
-| --------------------- | ------- | -------------------------------------------------- |
-| `goal.maxTurns`       | `20`    | Turns a goal may start on its own before it pauses |
-| `goal.gateTimeoutSec` | `300`   | How long one quality gate may run                  |
+| Key                   | Default | Meaning                                                           |
+| --------------------- | ------- | ----------------------------------------------------------------- |
+| `goal.maxTurns`       | `0`     | Turns a goal may start on its own before it pauses; `0`: no limit |
+| `goal.gateTimeoutSec` | `300`   | How long one quality gate may run                                 |

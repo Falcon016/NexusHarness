@@ -558,7 +558,13 @@ export class Agent {
   resumeGoal(): boolean {
     const g = this.goal;
     if (!g || g.status === 'active' || g.status === 'met') return false;
-    const next: GoalState = { ...g, status: 'active', turns: 0, idleTurns: 0 };
+    const next: GoalState = {
+      ...g,
+      status: 'active',
+      turns: 0,
+      idleTurns: 0,
+      maxTurns: this.o.config.goal.maxTurns,
+    };
     delete next.note;
     delete next.endedAt;
     this.saveGoal(next, `Goal resumed: ${g.condition}`, 'info');
@@ -655,7 +661,7 @@ export class Agent {
         );
         return;
       }
-      if (next.turns >= next.maxTurns) {
+      if (next.maxTurns && next.turns >= next.maxTurns) {
         this.saveGoal(
           {
             ...next,
@@ -683,7 +689,7 @@ export class Agent {
       const after: GoalState = { ...next, turns: next.turns + 1, totalTurns: next.totalTurns + 1 };
       this.saveGoal(
         after,
-        `Goal not met yet: ${verdict.reason} Continuing (turn ${after.turns}/${after.maxTurns}).`,
+        `Goal not met yet: ${verdict.reason} Continuing (turn ${after.turns}${after.maxTurns ? `/${after.maxTurns}` : ''}).`,
         'info',
       );
       stop = await this.turn(text);
