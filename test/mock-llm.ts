@@ -17,6 +17,7 @@ import type { AddressInfo } from 'node:net';
  *   "longcmd"      → calls bash with a 30-line script
  *   "bigwrite"     → writes styles/big.css (60 lines) with a tool call whose arguments stream in over ~3s
  *   (summaries)    → a compaction request gets ~1s of reasoning, then ~1s of summary
+ *   "[Goal check]" → a goal check: met once a tool has run in the conversation, else not met
  *   "messy"        → calls bash for output with tabs, colours and carriage returns
  *   "tabby"        → a reply with tabs, colour codes and carriage returns of its own
  *   anything else  → plain text reply
@@ -94,7 +95,18 @@ export function startMockLlm(
         })();
         return;
       }
-      if (last.role === 'tool')
+      const lastText = String(typeof last.content === 'string' ? last.content : JSON.stringify(last.content));
+      if (last.role === 'user' && lastText.includes('[Goal check]')) {
+        // A goal check: met once some tool has run in the conversation (there is evidence), otherwise not.
+        const worked = j.messages.some((m) => m.role === 'tool');
+        text(
+          JSON.stringify(
+            worked
+              ? { verdict: 'met', reason: 'The tool output shows the work was done.' }
+              : { verdict: 'not_met', reason: 'Nothing has been run yet.' },
+          ),
+        );
+      } else if (last.role === 'tool')
         text(`All done. Tool said: ${String(last.content).split('\n')[0]!.slice(0, 80)}`);
       else {
         const u = String(typeof last.content === 'string' ? last.content : JSON.stringify(last.content));

@@ -4,6 +4,7 @@ import { TODO_CHECK, type Agent } from '../agent/agent.js';
 import { isLoopNote } from '../agent/loops.js';
 import type { BrowserEvent } from '../browser/service.js';
 import type { Message } from '../llm/types.js';
+import { GOAL_TAG, type GoalState } from '../agent/goal.js';
 import type { Swarm } from '../swarm/swarm.js';
 import type { ToolResult } from '../tools/types.js';
 import { oneLine } from '../util/text.js';
@@ -110,6 +111,16 @@ export interface UiSnapshot {
   swarmBudget?: { used: number; limit: number };
   /** Generation speed: replies streaming now (summed across agents), else the last finished reply. */
   speed?: { tokensPerSecond: number; live: boolean };
+  /** The session goal (/goal), while it is set. `checking`: the check after a turn is running. */
+  goal?: GoalBadge;
+}
+
+export interface GoalBadge {
+  status: GoalState['status'];
+  condition: string;
+  turns: number;
+  maxTurns: number;
+  checking: boolean;
 }
 
 /** How much live reasoning to keep per agent: enough to show its tail, not the whole essay. */
@@ -204,6 +215,7 @@ export class UiStore {
   private compacting: Compacting | undefined;
   private showThinking = false;
   private swarmBudget: { used: number; limit: number } | undefined;
+  private goal: GoalBadge | undefined;
   private epoch = 0;
   /** Called when the transcript is replaced, before it is redrawn: the terminal UI clears the screen here. */
   onClear: (() => void) | undefined;
@@ -253,6 +265,7 @@ export class UiStore {
           : {}),
       ...(this.compacting ? { compacting: { ...this.compacting } } : {}),
       ...(this.status ? { status: this.status } : {}),
+      ...(this.goal ? { goal: { ...this.goal } } : {}),
     };
   }
 
@@ -378,7 +391,20 @@ export class UiStore {
 
   attachAgent(agent: Agent, name = 'main'): void {
     this.agentLive(name);
+    if (name === 'main') this.setGoal(agent.goal, false);
     this.unsubs.push(agent.events.on('event', (e) => this.onAgentEvent(name, e)));
+  }
+
+  /** Show the session goal (or none) in the footer; `checking` while the check after a turn runs. */
+  setGoal(g: GoalState | undefined, checking: boolean): void {
+    const was = this.goal?.checking;
+    this.goal = g
+      ? { status: g.status, condition: g.condition, turns: g.turns, maxTurns: g.maxTurns, checking }
+      : undefined;
+    if (checking) this.status = 'Checking the goal…';
+    else if (was && this.status === 'Checking the goal…') this.status = undefined;
+    // Rare, and the footer should change at once.
+    this.publish(true);
   }
 
   attachSwarm(swarm: Swarm): void {
@@ -646,6 +672,11 @@ export class UiStore {
       case 'paused':
         this.notice(e.reason, 'error');
         break;
+      case 'goal':
+        if (inSwarm) break;
+        this.setGoal(e.goal, e.checking);
+        if (e.message) this.notice(e.message, e.level ?? 'info');
+        break;
       case 'compacted':
         if (this.compacting) this.compacting.dropped += e.droppedMessages;
         else this.notice(`Compacted ${e.droppedMessages} earlier messages into a summary.`, 'info');
@@ -737,7 +768,9 @@ export function replayInto(store: UiStore, messages: Message[]): void {
         store.push({ kind: 'thinking', agent: 'main', text: b.text.trim(), ms: 0 });
       } else if (b.type === 'text') {
         if (m.role === 'user') {
-          if (!b.text.startsWith(TODO_CHECK) && !isLoopNote(b.text)) store.user(b.text);
+          // The goal's own messages are shown as the notices they were when they happened, in one line.
+          if (b.text.startsWith(GOAL_TAG)) store.notice(oneLine(b.text).slice(0, 200), 'info');
+          else if (!b.text.startsWith(TODO_CHECK) && !isLoopNote(b.text)) store.user(b.text);
         } else store.push({ kind: 'assistant', text: b.text, agent: 'main' });
       } else if (b.type === 'tool_use') {
         calls.set(b.id, { name: b.name, description: JSON.stringify(b.input).slice(0, 80) });

@@ -77,6 +77,8 @@ export interface WebState {
   speed?: UiSnapshot['speed'];
   compacting?: UiSnapshot['compacting'];
   status?: string;
+  /** The session goal (/goal), while one is set. */
+  goal?: UiSnapshot['goal'];
   todos: { content: string; status: string }[];
   /** Sentry mode in this session, once it has been on. */
   sentry?: {
@@ -214,7 +216,7 @@ export class WebSession {
         effort: rt.config.reasoningEffort ?? null,
         reasoning: rt.config.reasoning.mode,
         learning: rt.config.learning.enabled,
-        running: rt.agent.isRunning || !!swarm?.roster().some((t) => t.running),
+        running: rt.agent.isRunning || rt.agent.checkingGoal || !!swarm?.roster().some((t) => t.running),
         swarm: { active: !!swarm, ...(swarm?.id ? { id: swarm.id } : {}), names: swarm?.names ?? [] },
       },
       items,
@@ -228,6 +230,7 @@ export class WebSession {
       ...(snap.speed ? { speed: snap.speed } : {}),
       ...(snap.compacting ? { compacting: snap.compacting } : {}),
       ...(snap.status ? { status: snap.status } : {}),
+      ...(snap.goal ? { goal: snap.goal } : {}),
       todos: rt.todos,
       ...(rt.sentry
         ? (() => {

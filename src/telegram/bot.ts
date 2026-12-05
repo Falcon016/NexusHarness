@@ -1,4 +1,5 @@
 import type { AgentEvent, ApprovalRequest, ApprovalResponse } from '../agent/agent.js';
+import { goalCommand } from '../agent/goal.js';
 import { Session, sessionDir } from '../agent/session.js';
 import { approvalModeSchema } from '../config/schema.js';
 import { projectKey } from '../paths.js';
@@ -39,6 +40,7 @@ const COMMANDS = [
   { command: 'status', description: 'Model, approvals, context and folder' },
   { command: 'mode', description: 'Approvals: ask, edits, auto or plan' },
   { command: 'model', description: 'Show or switch the model' },
+  { command: 'goal', description: 'Work until a condition holds: /goal <condition>, pause, resume, clear' },
   { command: 'compact', description: 'Summarise the older conversation now' },
   { command: 'context', description: 'Show or set the context window (e.g. /context 128k)' },
   { command: 'effort', description: 'Reasoning effort: low, medium, high, xhigh or default' },
@@ -302,7 +304,7 @@ class ChatSession {
         await this.say(HELP);
         return;
       case 'stop':
-        if (!agent.isRunning) return void (await this.say('Nothing is running.'));
+        if (!agent.isRunning && !agent.checkingGoal) return void (await this.say('Nothing is running.'));
         agent.abort();
         return;
       case 'new':
@@ -403,6 +405,11 @@ class ChatSession {
               ? '/context auto goes back to the server.'
               : 'Set it with /context 128k.'),
         );
+        return;
+      }
+      case 'goal': {
+        const r = goalCommand(agent, arg, !!rt.swarm);
+        if (r.text) await this.say(escapeHtml(r.text));
         return;
       }
       case 'compact':
@@ -525,6 +532,9 @@ class ChatSession {
         break;
       case 'paused':
         void this.say(`⏸ ${escapeHtml(e.reason)}`);
+        break;
+      case 'goal':
+        if (e.message) void this.say(`◎ ${escapeHtml(e.message)}`, { silent: e.level === 'info' });
         break;
       case 'turn_end':
         this.stopTyping();

@@ -748,6 +748,34 @@ export function Footer({
     drop,
   });
 
+  /** The goal badge: what state it is in and how much of its turn budget is used; its words give way first. */
+  function goalParts(g: UiSnapshot['goal']): FooterPart[] {
+    if (!g) return [];
+    const label = g.checking
+      ? `${GLYPH.goal} goal checking…`
+      : {
+          active: `${GLYPH.goal} goal ${g.maxTurns ? `${g.turns}/${g.maxTurns}` : `turn ${g.turns}`}`,
+          paused: `${GLYPH.goal} goal paused`,
+          met: `${GLYPH.goal} goal met`,
+          impossible: `${GLYPH.goal} goal stopped`,
+        }[g.status];
+    const color = { active: t.accent, paused: t.gold, met: t.green, impossible: t.red }[g.status];
+    const words = g.condition.length > 32 ? `${g.condition.slice(0, 31)}…` : g.condition;
+    return [
+      part(
+        label,
+        1,
+        <Text color={color} bold={g.status === 'active'}>
+          {label}
+        </Text>,
+      ),
+      // Once it is met or stopped the badge is enough; while it runs, what it is working toward is worth the room.
+      ...(g.status === 'active' || g.status === 'paused'
+        ? [part(words, 8, <Text color={t.dim}>{words}</Text>)]
+        : []),
+    ];
+  }
+
   const left: FooterPart[] = [
     part(
       `⏵⏵ ${m.label}`,
@@ -757,6 +785,7 @@ export function Footer({
       </Text>,
     ),
     part('shift+tab', 9, <Text color={t.faint}>shift+tab</Text>),
+    ...goalParts(snap.goal),
     part(`sandbox ${sb}`, 6, <Text color={t.dim}>sandbox {sb}</Text>),
     ...(effort ? [part(`effort ${effort}`, 5, <Text color={t.sky}>effort {effort}</Text>)] : []),
     ...(reasoning && reasoning !== 'adaptive'

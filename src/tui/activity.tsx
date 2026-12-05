@@ -145,12 +145,18 @@ export function ActivityLine({ snap }: { snap: UiSnapshot }) {
   return (
     <Text wrap="truncate-end">
       <Text color={snap.compacting ? t.gold : t.accent}>{STAR[frame % STAR.length]} </Text>
-      <Shimmer text={`${d.label}…`} frame={frame} />
-      <Text color={t.faint}> (</Text>
-      <Text color={t.dim}>{d.details.join(' · ')}</Text>
-      {d.warn ? <Text color={t.gold}>{` · ${d.warn}`}</Text> : null}
-      <Text color={t.faint}>{') '}</Text>
-      {snap.compacting || snap.live.some((a) => a.running) ? (
+      {/* A status set elsewhere often ends in its own "…": one is enough. */}
+      <Shimmer text={`${d.label.replace(/(…|\.\.\.)$/, '')}…`} frame={frame} />
+      {d.details.length || d.warn ? (
+        <Text>
+          <Text color={t.faint}> (</Text>
+          <Text color={t.dim}>{d.details.join(' · ')}</Text>
+          {d.warn ? <Text color={t.gold}>{`${d.details.length ? ' · ' : ''}${d.warn}`}</Text> : null}
+          <Text color={t.faint}>{')'}</Text>
+        </Text>
+      ) : null}
+      <Text> </Text>
+      {snap.compacting || snap.live.some((a) => a.running) || snap.goal?.checking ? (
         <Text>
           <Text color={t.dim}>esc</Text>
           <Text color={t.faint}> interrupt</Text>

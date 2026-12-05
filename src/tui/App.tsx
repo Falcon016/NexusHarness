@@ -248,7 +248,10 @@ export function App({ runtime, store, theme, initialPrompt }: Props) {
 
   const interrupt = useCallback(
     (kind: 'esc' | 'ctrl-c') => {
-      const busy = runtime.agent.isRunning || !!runtime.swarm?.roster().some((t) => t.running);
+      const busy =
+        runtime.agent.isRunning ||
+        runtime.agent.checkingGoal ||
+        !!runtime.swarm?.roster().some((t) => t.running);
       if (busy) {
         runtime.agent.abort();
         runtime.swarm?.abortAll();
