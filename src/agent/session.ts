@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ContentBlock, Message } from '../llm/types.js';
+import type { GoalState } from './goal.js';
 import { sortableId } from '../util/id.js';
 
 export type Entry =
@@ -53,6 +54,8 @@ export class Session {
   private order: string[] = [];
   private leafId: string | null = null;
   private needsNewline = false;
+  /** The session's goal (/goal). Saved as its own record, outside the message tree: setting it moves no leaf. */
+  private goalState: GoalState | undefined;
 
   private constructor(
     readonly cwd: string,
@@ -100,8 +103,10 @@ export class Session {
     s.needsNewline = !raw.endsWith('\n');
     for (const line of lines.slice(1)) {
       try {
-        const e = JSON.parse(line) as Entry | { type: 'leaf'; id: string | null };
+        const e = JSON.parse(line) as
+          Entry | { type: 'leaf'; id: string | null } | { type: 'goal'; goal: GoalState | null };
         if (e.type === 'leaf') s.leafId = e.id;
+        else if (e.type === 'goal') s.goalState = e.goal ?? undefined;
         else {
           s.entries.set(e.id, e);
           s.order.push(e.id);
@@ -185,6 +190,16 @@ export class Session {
     this.order.push(e.id);
     this.leafId = e.id;
     return e;
+  }
+
+  get goal(): GoalState | undefined {
+    return this.goalState;
+  }
+
+  /** Set, update or clear (undefined) the session's goal. The last record in the file wins on load. */
+  setGoal(goal: GoalState | undefined): void {
+    this.goalState = goal ? { ...goal, gates: [...goal.gates] } : undefined;
+    this.write({ type: 'goal', goal: this.goalState ?? null });
   }
 
   get leaf(): string | null {

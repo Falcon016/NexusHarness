@@ -4,6 +4,13 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Goals (`/goal <condition>`).** The agent keeps working, turn after turn, until a check says the condition
+  holds. After each turn the same model is asked, as a side request on the cached conversation with no reasoning,
+  whether the goal is met; if not, its reason goes back as the next message. Optional quality gates
+  (`/goal gate add npm test`) must exit 0 first, and a failing one sends its output back without a model call.
+  The goal pauses at its turn budget (`goal.maxTurns`, 20), after 3 turns without a tool call, on Esc, on an error
+  and when the session is reopened; `/goal resume` carries on. Saved with the session; shown in the footer, the
+  dashboard and Telegram. See [docs/goal.md](docs/goal.md).
 - **No more random re-reads.**
   - **The reasoning budget's backstop no longer mistakes a working server for one that ignores budgets.** It
     counted reasoning in characters (4 a token), so reasoning full of indented code, where one token can be a long

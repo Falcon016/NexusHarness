@@ -66,6 +66,10 @@ It has **no default model**: you pick one, and the harness reads that model's re
   one-line lesson. The lesson comes back the next time that failure happens, or up front in later sessions within a
   small token budget. Long tasks that went well can be saved as skills. The harness keeps only the lessons that
   actually help. No training; on by default (`/lessons off` turns it off). [Details](docs/learning.md).
+- **Goals (`/goal`).** Give the agent a condition (`/goal the tests pass and the build succeeds`) and it keeps
+  working, turn after turn, until a check says it holds; each time it is not, the reason goes back to the agent.
+  Shell commands can be set as gates that must pass first. It pauses at a turn budget, after turns that do
+  nothing, on Esc or an error. [Details](docs/goal.md).
 - **Sentry mode (`/sentry`).** A defensive mode: it watches this machine and your LAN for the changes an intruder
   makes (new accounts, SSH keys, setuid programs, listening ports, startup items, password guessing), has a sentry
   agent look into them, and puts up narrow, reversible shields. It blocks an attacking outside address or
@@ -164,6 +168,7 @@ not report one, 32,768 tokens is assumed and you are told; set `"contextWindows"
 | `/flush [all\|<days>] [everywhere]`                             | Delete old saved conversations and swarms (asks first)              |
 | `/thinking [on\|off]` (ctrl+t)                                  | Show or hide each agent's reasoning                                 |
 | `/update`                                                       | Update NexusHarness (also `nexus update` in a shell)                |
+| `/goal [<condition>\|pause\|resume\|clear\|gate add <cmd>]`     | Keep working until a condition holds ([goal.md](docs/goal.md))      |
 | `/compact [focus]`                                              | Summarise older context now (it also happens by itself)             |
 | `/skills` · `/tools` · `/mcp`                                   | Inspect what is loaded                                              |
 | `/export [file]`                                                | Save the conversation as Markdown                                   |

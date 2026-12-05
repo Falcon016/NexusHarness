@@ -84,6 +84,8 @@ export const GLYPH = {
   fail: '✗',
   deny: '⊘',
   think: '✻',
+  /** A session goal (/goal): a target. */
+  goal: '◎',
   bar: '▍',
   spinner: ['◜', '◠', '◝', '◞', '◡', '◟'],
 } as const;

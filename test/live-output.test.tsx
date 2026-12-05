@@ -283,4 +283,99 @@ describe('tokens per second', () => {
       if (columns === 120) expect(lines[0]).toContain('effort xhigh');
     }
   });
+
+  it('shows the goal in the footer: its state and budget, and its words while there is room', async () => {
+    const { Footer } = await import('../src/tui/views.js');
+    const draw = async (columns: number, goal: UiSnapshot['goal']) => {
+      class Tty extends PassThrough {
+        isTTY = true;
+        columns = columns;
+        rows = 24;
+      }
+      const stdout = new Tty();
+      let out = '';
+      stdout.on('data', (d: Buffer) => (out += d.toString()));
+      const snap: UiSnapshot = {
+        items: [],
+        epoch: 0,
+        live: [],
+        swarmActive: false,
+        browser: { open: false, holder: 'agent' },
+        contextTokens: 10_000,
+        tokens: { input: 1000, output: 100 },
+        queued: 0,
+        showThinking: false,
+        ...(goal ? { goal } : {}),
+      };
+      const app = render(
+        <Footer mode="ask" sandbox="guard" snap={snap} contextWindow={100_000} swarmCount={0} queued={0} />,
+        { stdout: stdout as never, patchConsole: false, interactive: true },
+      );
+      await sleep(50);
+      app.unmount();
+      return plain(out)
+        .split('\n')
+        .filter((l) => l.trim())
+        .at(-1)!;
+    };
+    const goal = {
+      status: 'active' as const,
+      condition: 'every test passes and the build succeeds',
+      turns: 3,
+      maxTurns: 20,
+      checking: false,
+    };
+    const wide = await draw(140, goal);
+    expect(wide).toContain('◎ goal 3/20');
+    expect(wide).toContain('every test passes and the build…');
+    const narrow = await draw(60, goal);
+    expect(narrow).toContain('◎ goal 3/20');
+    expect(narrow).not.toContain('every test');
+    expect(await draw(120, { ...goal, checking: true })).toContain('goal checking…');
+    expect(await draw(120, { ...goal, status: 'paused' })).toContain('goal paused');
+    expect(await draw(120, { ...goal, status: 'met' })).toContain('goal met');
+    expect(await draw(120, undefined)).not.toContain('goal');
+  });
+});
+
+describe('the goal in the store', () => {
+  it('shows a check as busy, notes what happened, and replays goal messages as notices', () => {
+    const ui = wired();
+    const goal = {
+      condition: 'tests pass',
+      status: 'active' as const,
+      setAt: 1,
+      turns: 1,
+      totalTurns: 1,
+      maxTurns: 20,
+      idleTurns: 0,
+      gates: [],
+    };
+    ui.send({ type: 'goal', goal, checking: true });
+    let snap = ui.store.getSnapshot();
+    expect(snap.goal).toMatchObject({ status: 'active', turns: 1, maxTurns: 20, checking: true });
+    expect(snap.status).toBe('Checking the goal…');
+    ui.send({
+      type: 'goal',
+      goal: { ...goal, status: 'met' },
+      checking: false,
+      message: 'Goal met: ok',
+      level: 'success',
+    });
+    snap = ui.store.getSnapshot();
+    expect(snap.status).toBeUndefined();
+    expect(snap.goal?.status).toBe('met');
+    expect(ui.items().at(-1)).toMatchObject({ kind: 'notice', level: 'success', text: 'Goal met: ok' });
+    ui.send({ type: 'goal', goal: undefined, checking: false });
+    expect(ui.store.getSnapshot().goal).toBeUndefined();
+
+    const store = new UiStore();
+    replayInto(store, [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: '[Goal] Not met yet (turn 1): no tests run.\n\nKeep working' }],
+      },
+    ]);
+    expect(store.getSnapshot().items.at(-1)).toMatchObject({ kind: 'notice' });
+  });
 });

@@ -64,6 +64,18 @@ import {
   writingLoopNote,
 } from './loops.js';
 import type { SkillAccess } from '../tools/types.js';
+import { bashTool } from '../tools/bash.js';
+import {
+  continuation,
+  IDLE_TURN_LIMIT,
+  judgePrompt,
+  kickoff,
+  newGoal,
+  parseVerdict,
+  type GateResult,
+  type GoalState,
+  type Verdict,
+} from './goal.js';
 
 export type AgentEvent =
   | { type: 'turn_start' }
@@ -96,7 +108,20 @@ export type AgentEvent =
   | { type: 'paused'; reason: string }
   | { type: 'status'; text: string }
   | { type: 'error'; message: string }
-  | { type: 'turn_end'; stopReason: StopReason | 'aborted' | 'max_iterations' | 'paused' };
+  /**
+   * The session goal changed or is being checked. `message`: what happened, in words for the transcript.
+   * `checking`: the check after a turn is running (the agent is not running a turn meanwhile).
+   */
+  | {
+      type: 'goal';
+      goal: GoalState | undefined;
+      checking: boolean;
+      message?: string;
+      level?: 'info' | 'success' | 'warn';
+    }
+  | { type: 'turn_end'; stopReason: TurnStop };
+
+type TurnStop = StopReason | 'aborted' | 'max_iterations' | 'paused';
 
 export interface ApprovalRequest {
   agentId: string;
@@ -343,9 +368,16 @@ export class Agent {
   private escalatedFrom: ResolvedModel | undefined;
   /** Rounds without a loop since a stronger model took over. */
   private calmRounds = 0;
+  /** Counts turns, so a goal check can tell that a newer turn started while it ran. */
+  private turnSeq = 0;
+  /** The goal check in flight, if any (aborted by Esc or by a new turn). */
+  private judging: AbortController | undefined;
+  /** The latest run(), with the goal turns that followed it, for settled(). */
+  private lastRun: Promise<void> | undefined;
 
   constructor(private o: AgentOptions) {
     this.id = o.id;
+    this.holdReopenedGoal();
   }
 
   get isRunning(): boolean {
@@ -426,7 +458,9 @@ export class Agent {
     this.emit({ type: 'status', text: `The work is moving again; back to ${back.model}.` });
   }
   setSession(s: Session): void {
+    this.judging?.abort();
     this.o.session = s;
+    this.holdReopenedGoal();
     this.readState.clear();
     this.reported = undefined;
     this.todos = [];
@@ -462,6 +496,223 @@ export class Agent {
 
   abort(): void {
     this.controller?.abort();
+    this.judging?.abort();
+  }
+
+  // ---- goal (/goal) -------------------------------------------------------------------------------
+
+  /** The session's goal, if one was set (met and stopped goals stay until cleared or replaced). */
+  get goal(): GoalState | undefined {
+    return this.o.session.goal;
+  }
+  /** The check after a turn is running. */
+  get checkingGoal(): boolean {
+    return !!this.judging;
+  }
+
+  private saveGoal(g: GoalState | undefined, message?: string, level?: 'info' | 'success' | 'warn'): void {
+    this.o.session.setGoal(g);
+    this.emit({
+      type: 'goal',
+      goal: this.o.session.goal,
+      checking: false,
+      ...(message ? { message } : {}),
+      ...(level ? { level } : {}),
+    });
+  }
+
+  /** A goal left running in a session that is opened again waits for the user instead of starting on its own. */
+  private holdReopenedGoal(): void {
+    const g = this.o.session.goal;
+    if (g?.status !== 'active') return;
+    this.o.session.setGoal({
+      ...g,
+      status: 'paused',
+      note: 'Paused when the session was reopened. /goal resume to carry on.',
+    });
+  }
+
+  /**
+   * Set the session goal (replacing any other) and start working on it: a turn starts now, or, if one is
+   * running, the goal is steered into it. Quality gates of the goal it replaces are kept.
+   */
+  startGoal(condition: string): GoalState {
+    this.judging?.abort();
+    const g = newGoal(condition, this.o.config.goal.maxTurns, this.goal?.gates ?? []);
+    this.saveGoal(g, `Goal set: ${g.condition}`, 'info');
+    if (this.running) this.steer(kickoff(g));
+    else void this.run(kickoff(g));
+    return g;
+  }
+
+  /** Stop pursuing the goal for now; it stays set. */
+  pauseGoal(note = 'Paused by you. /goal resume to carry on.'): boolean {
+    const g = this.goal;
+    if (!g || g.status !== 'active') return false;
+    this.judging?.abort();
+    this.saveGoal({ ...g, status: 'paused', note }, `Goal paused. ${note}`, 'warn');
+    return true;
+  }
+
+  /** Pick a paused (or judged impossible) goal up again, with a fresh turn budget, and start a turn on it. */
+  resumeGoal(): boolean {
+    const g = this.goal;
+    if (!g || g.status === 'active' || g.status === 'met') return false;
+    const next: GoalState = { ...g, status: 'active', turns: 0, idleTurns: 0 };
+    delete next.note;
+    delete next.endedAt;
+    this.saveGoal(next, `Goal resumed: ${g.condition}`, 'info');
+    const text =
+      `[Goal] Resumed by the user. Keep working toward: ${g.condition}` +
+      (g.lastReason ? `\nThe last check said: ${g.lastReason}` : '');
+    if (this.running) this.steer(text);
+    else void this.run(text);
+    return true;
+  }
+
+  clearGoal(): boolean {
+    if (!this.goal) return false;
+    this.judging?.abort();
+    this.saveGoal(undefined, 'Goal cleared.', 'info');
+    return true;
+  }
+
+  /** Add (or, with no command, remove all) quality gates on the current goal. */
+  setGoalGates(gates: string[]): boolean {
+    const g = this.goal;
+    if (!g) return false;
+    this.saveGoal({ ...g, gates });
+    return true;
+  }
+
+  /**
+   * After a turn: while the goal is active, check it and, if it is not met, run another turn with the reason.
+   * A turn the user starts meanwhile takes over (its own end checks again); Esc or an error pauses the goal.
+   */
+  private async pursueGoal(stop: TurnStop): Promise<void> {
+    for (;;) {
+      const g = this.goal;
+      if (!g || g.status !== 'active' || this.running) return;
+      if (stop === 'aborted') {
+        this.pauseGoal('Paused because you interrupted the turn. /goal resume to carry on.');
+        return;
+      }
+      if (stop === 'paused' || stop === 'other') {
+        this.pauseGoal('Paused because the turn stopped on an error. /goal resume to try again.');
+        return;
+      }
+      const seq = this.turnSeq;
+      const idle = this.workedThisRun ? 0 : g.idleTurns + 1;
+      const ctl = new AbortController();
+      this.judging = ctl;
+      this.emit({ type: 'goal', goal: g, checking: true });
+      let verdict: Verdict;
+      let gates: GateResult[] = [];
+      try {
+        gates = await this.runGates(g.gates, ctl.signal);
+        const failed = gates.find((r) => !r.ok);
+        verdict = failed
+          ? { verdict: 'not_met', reason: `The quality gate \`${failed.command}\` failed.` }
+          : parseVerdict(await this.aside(judgePrompt(g, gates), 400, ctl.signal));
+      } catch (e) {
+        if (this.judging === ctl) this.judging = undefined;
+        // A newer turn, a cleared or replaced goal: nothing to report, the newer state is in charge.
+        if (seq !== this.turnSeq || this.goal?.setAt !== g.setAt || this.goal.status !== 'active') {
+          this.emit({ type: 'goal', goal: this.goal, checking: false });
+          return;
+        }
+        this.pauseGoal(
+          ctl.signal.aborted
+            ? 'Paused because you interrupted the goal check. /goal resume to carry on.'
+            : `Paused because the goal check failed: ${friendly(e)} /goal resume to try again.`,
+        );
+        return;
+      }
+      if (this.judging === ctl) this.judging = undefined;
+      const cur = this.goal;
+      if (seq !== this.turnSeq || this.running || cur?.setAt !== g.setAt || cur.status !== 'active') {
+        this.emit({ type: 'goal', goal: cur, checking: false });
+        return;
+      }
+      const next: GoalState = { ...cur, idleTurns: idle, lastReason: verdict.reason };
+      if (verdict.verdict === 'met') {
+        this.saveGoal(
+          { ...next, status: 'met', endedAt: Date.now() },
+          `Goal met: ${verdict.reason}`,
+          'success',
+        );
+        return;
+      }
+      if (verdict.verdict === 'impossible') {
+        this.saveGoal(
+          {
+            ...next,
+            status: 'impossible',
+            note: 'Stopped: the check judged it impossible here. /goal resume to try anyway, or /goal clear.',
+          },
+          `Goal stopped as impossible: ${verdict.reason}`,
+          'warn',
+        );
+        return;
+      }
+      if (next.turns >= next.maxTurns) {
+        this.saveGoal(
+          {
+            ...next,
+            status: 'paused',
+            note: `Paused after ${next.maxTurns} turns without meeting it. /goal resume allows ${next.maxTurns} more.`,
+          },
+          `Goal not met after ${next.maxTurns} turns, so it is paused: ${verdict.reason}`,
+          'warn',
+        );
+        return;
+      }
+      if (idle >= IDLE_TURN_LIMIT) {
+        this.saveGoal(
+          {
+            ...next,
+            status: 'paused',
+            note: `Paused after ${idle} turns in a row without a tool call. /goal resume to carry on.`,
+          },
+          `Goal paused: ${idle} turns in a row without doing anything. ${verdict.reason}`,
+          'warn',
+        );
+        return;
+      }
+      const text = continuation(next, verdict.reason, gates);
+      const after: GoalState = { ...next, turns: next.turns + 1, totalTurns: next.totalTurns + 1 };
+      this.saveGoal(
+        after,
+        `Goal not met yet: ${verdict.reason} Continuing (turn ${after.turns}/${after.maxTurns}).`,
+        'info',
+      );
+      stop = await this.turn(text);
+    }
+  }
+
+  /** Run the goal's quality gates in the sandbox, one after another, stopping at the first that fails. */
+  private async runGates(commands: string[], signal: AbortSignal): Promise<GateResult[]> {
+    const out: GateResult[] = [];
+    for (const command of commands) {
+      if (signal.aborted) throw new Error('aborted');
+      const r = await bashTool.execute(
+        { command, timeout_ms: this.o.config.goal.gateTimeoutSec * 1000 },
+        {
+          cwd: this.o.cwd,
+          signal,
+          sandbox: this.o.sandbox,
+          config: this.o.config,
+          agentId: this.id,
+          readState: new Map(),
+          progress: () => undefined,
+        },
+      );
+      if (signal.aborted) throw new Error('aborted');
+      const output = r.content.length > 1500 ? `…${r.content.slice(-1500)}` : r.content;
+      out.push({ command, ok: !r.isError, output });
+      if (r.isError) break;
+    }
+    return out;
   }
 
   idle(): Promise<void> {
@@ -549,12 +800,32 @@ export class Agent {
     if (ids.length) this.o.session.append(syntheticResults(ids), this.id);
   }
 
-  /** Run one user prompt to completion (model calls + tool loop). */
+  /**
+   * Run one user prompt to completion (model calls + tool loop), then, while a goal is active, keep going
+   * until it is met, paused or stopped.
+   */
   async run(input: string | ContentBlock[]): Promise<void> {
     if (this.running) {
       if (typeof input === 'string') this.steer(input);
       return;
     }
+    const run = (async () => this.pursueGoal(await this.turn(input)))();
+    this.lastRun = run;
+    await run;
+  }
+
+  /** Resolves once the agent is done: no turn running and no goal still being pursued. */
+  async settled(): Promise<void> {
+    let seen: Promise<void> | undefined;
+    while (this.lastRun && seen !== this.lastRun) {
+      seen = this.lastRun;
+      await seen;
+    }
+  }
+
+  private async turn(input: string | ContentBlock[]): Promise<TurnStop> {
+    this.turnSeq++;
+    this.judging?.abort();
     this.running = true;
     this.workedThisRun = false;
     this.changedThisRun = false;
@@ -573,7 +844,7 @@ export class Agent {
     this.nextRequest = {};
     this.controller = new AbortController();
     const signal = this.controller.signal;
-    let stop: StopReason | 'aborted' | 'max_iterations' | 'paused' = 'end_turn';
+    let stop: TurnStop = 'end_turn';
     try {
       this.emit({ type: 'turn_start' });
       this.repairSession();
@@ -614,6 +885,7 @@ export class Agent {
       this.emit({ type: 'turn_end', stopReason: stop });
       for (const w of this.idleWaiters.splice(0)) w();
     }
+    return stop;
   }
 
   private async loop(signal: AbortSignal): Promise<StopReason | 'aborted' | 'max_iterations'> {

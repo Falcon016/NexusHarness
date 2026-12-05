@@ -1115,6 +1115,23 @@ textarea::placeholder {
 #queued {
   font-family: var(--mono);
 }
+#goal {
+  font-family: var(--mono);
+  color: var(--accent-text);
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#goal.paused {
+  color: var(--amber);
+}
+#goal.met {
+  color: var(--green);
+}
+#goal.impossible {
+  color: var(--red);
+}
 
 /* ------------------------------------------------------------------ side panel: sections, not floating cards */
 .panel-head {

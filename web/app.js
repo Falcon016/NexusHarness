@@ -633,6 +633,7 @@ function renderTop() {
     $('#queued').textContent = '';
     $('#budget').hidden = true;
     $('#speed').hidden = true;
+    $('#goal').hidden = true;
     return;
   }
   const mode = $('#mode');
@@ -669,6 +670,17 @@ function renderTop() {
   if (st.speed) {
     speed.textContent = `${st.speed.tokensPerSecond} tok/s`;
     speed.className = st.speed.live ? 'live' : '';
+  }
+  const g = st.goal;
+  const goal = $('#goal');
+  goal.hidden = !g;
+  if (g) {
+    const label = g.checking
+      ? 'checking…'
+      : { active: `${g.turns}/${g.maxTurns}`, paused: 'paused', met: 'met', impossible: 'stopped' }[g.status];
+    goal.textContent = `◎ goal ${label} · ${g.condition}`;
+    goal.className = g.status;
+    goal.title = `Goal (${g.status}): ${g.condition}\n/goal for details, /goal pause, /goal resume, /goal clear`;
   }
   const b = st.swarmBudget;
   const budget = $('#budget');
@@ -1245,6 +1257,10 @@ async function slash(text) {
       return void (await post('settings', { sandbox: arg }));
     case 'model':
       return void (await post('settings', { model: arg }));
+    case 'goal': {
+      const r = await post('goal', { args: arg });
+      return r.text ? toast(r.text, r.level === 'warn' ? 'error' : undefined) : undefined;
+    }
     case 'swarm':
       return void (await post(
         'swarm',
@@ -1252,7 +1268,7 @@ async function slash(text) {
       ));
     default:
       return toast(
-        'Commands: /compact [focus], /clear, /stop, /mode <m>, /sandbox <s>, /model <provider/model>, /swarm <duo|trio|stop>',
+        'Commands: /goal <condition|pause|resume|clear>, /compact [focus], /clear, /stop, /mode <m>, /sandbox <s>, /model <provider/model>, /swarm <duo|trio|stop>',
       );
   }
 }

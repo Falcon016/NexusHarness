@@ -112,6 +112,24 @@ async function boot(mode: 'ask' | 'auto' = 'ask', size?: { columns: number; rows
 }
 
 describe('interactive UI', () => {
+  it('/goal works until the check says it is met, with the goal in the footer', async () => {
+    const ui = await boot('auto');
+    try {
+      await until(() => ui.screen().includes('NexusHarness'));
+      await ui.type('/goal write hello.txt');
+      ui.key('\r');
+      await until(() => ui.screen().includes('Goal met'));
+      expect(ui.screen()).toContain('Goal set: write hello.txt');
+      expect(ui.screen()).toContain('◎ goal met');
+      expect(existsSync(join(ui.work, 'hello.txt'))).toBe(true);
+      expect(ui.runtime.agent.goal?.status).toBe('met');
+      // The kickoff is the agent's message, not one typed by the user: no echo of it as a user line.
+      expect(ui.screen()).not.toContain('❯ [Goal]');
+    } finally {
+      await ui.stop();
+    }
+  });
+
   it('has one command per name, and the menu shows each once without React key warnings', async () => {
     const names = BUILTINS.map((c) => c.name);
     expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);

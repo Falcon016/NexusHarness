@@ -16,6 +16,7 @@ import { MODE_STYLE } from './theme.js';
 import { formatNodes } from '../mesh/mesh.js';
 import { stepBudget } from '../agent/thinking.js';
 import { formatFindings } from '../sentry/tools.js';
+import { GOAL_USAGE, goalCommand } from '../agent/goal.js';
 import { REASONING_EFFORTS, type ReasoningEffort } from '../llm/types.js';
 import {
   builtinUrl,
@@ -459,6 +460,15 @@ export const BUILTINS: BuiltinCommand[] = [
         'Swarm  plain text goes to the lead; @name text addresses one agent; /swarm panes toggles split view',
       ];
       store.notice(lines.join('\n'));
+    },
+  },
+  {
+    name: 'goal',
+    usage: GOAL_USAGE,
+    description: 'Keep working, turn after turn, until a condition holds (a check runs after each turn)',
+    run(args, { runtime, store }) {
+      const r = goalCommand(runtime.agent, args, !!runtime.swarm);
+      if (r.text) store.notice(r.text, r.level);
     },
   },
   {
