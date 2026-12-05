@@ -67,7 +67,7 @@ import type { SkillAccess } from '../tools/types.js';
 import { bashTool } from '../tools/bash.js';
 import {
   continuation,
-  IDLE_TURN_LIMIT,
+  IDLE_NUDGE_AFTER,
   judgePrompt,
   kickoff,
   newGoal,
@@ -673,24 +673,13 @@ export class Agent {
         );
         return;
       }
-      if (idle >= IDLE_TURN_LIMIT) {
-        this.saveGoal(
-          {
-            ...next,
-            status: 'paused',
-            note: `Paused after ${idle} turns in a row without a tool call. /goal resume to carry on.`,
-          },
-          `Goal paused: ${idle} turns in a row without doing anything. ${verdict.reason}`,
-          'warn',
-        );
-        return;
-      }
       const text = continuation(next, verdict.reason, gates);
       const after: GoalState = { ...next, turns: next.turns + 1, totalTurns: next.totalTurns + 1 };
       this.saveGoal(
         after,
-        `Goal not met yet: ${verdict.reason} Continuing (turn ${after.turns}${after.maxTurns ? `/${after.maxTurns}` : ''}).`,
-        'info',
+        `Goal not met yet: ${verdict.reason} Continuing (turn ${after.turns}${after.maxTurns ? `/${after.maxTurns}` : ''}).` +
+          (idle >= IDLE_NUDGE_AFTER ? ` Nudged to act: ${idle} turns in a row without a tool call.` : ''),
+        idle >= IDLE_NUDGE_AFTER ? 'warn' : 'info',
       );
       stop = await this.turn(text);
     }

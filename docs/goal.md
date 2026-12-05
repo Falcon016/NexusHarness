@@ -37,10 +37,12 @@ A paused goal stays set; `/goal resume` carries on.
 | Pauses when                                                               | Why                                                                 |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | It used its turn budget, if you set one (`goal.maxTurns`, off by default) | `/goal resume` grants as many again                                 |
-| 3 turns in a row made no tool call                                        | Talking about the work is not doing it                              |
 | You press Esc (in a turn or during a check)                               | You are taking over                                                 |
 | A turn stops on an error, or the check fails                              | The server is down or the model cannot answer: no blind retries     |
 | You reopen the session                                                    | A goal never starts on its own when you come back to a conversation |
+
+After 5 turns in a row without a tool call, the goal does not stop: the next message nudges the model to make the
+next tool call instead of describing the work, and so does every message after that until it uses a tool again.
 
 A message you send while a goal runs is handled as usual (steered into the running turn, or starting one if the
 check is running); the check then looks at the conversation including your message. Approvals are unchanged: a

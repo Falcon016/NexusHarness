@@ -43,8 +43,11 @@ export interface GateResult {
 /** How the goal's own messages to the agent start (kickoff, continuation, resume). */
 export const GOAL_TAG = '[Goal]';
 
-/** Turns in a row without a tool call before the goal pauses: talking is not working. */
-export const IDLE_TURN_LIMIT = 3;
+/**
+ * Turns in a row without a tool call before the next message nudges the model to act: talking about the work is
+ * not doing it. The goal does not stop for it; the nudge comes with every further idle turn until a tool is used.
+ */
+export const IDLE_NUDGE_AFTER = 5;
 
 /** Words that clear the goal, as `/goal <word>`. */
 export const CLEAR_WORDS = new Set(['clear', 'stop', 'off', 'cancel', 'reset', 'none']);
@@ -74,6 +77,12 @@ export function kickoff(g: GoalState): string {
 
 /** The message that sends the agent back to work after a check found the goal not met yet. */
 export function continuation(g: GoalState, reason: string, gates: GateResult[] = []): string {
+  const nudge =
+    g.idleTurns >= IDLE_NUDGE_AFTER
+      ? `\n\nYou have gone ${g.idleTurns} turns in a row without using a tool, so nothing has changed. Stop ` +
+        'describing the work and do it: make the next tool call now (read the file, run the command, make the ' +
+        'edit). If something blocks you, name it exactly.'
+      : '';
   const failed = gates.filter((r) => !r.ok);
   const gateText = failed.length
     ? '\n\nThese checks failed:\n' +
@@ -82,7 +91,8 @@ export function continuation(g: GoalState, reason: string, gates: GateResult[] =
   return (
     `[Goal] Not met yet (turn ${g.totalTurns + 1}): ${reason}${gateText}\n\n` +
     `Keep working toward: ${g.condition}\n` +
-    'Take the next concrete step. If it really cannot be done here, say exactly why.'
+    'Take the next concrete step. If it really cannot be done here, say exactly why.' +
+    nudge
   );
 }
 

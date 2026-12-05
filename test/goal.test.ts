@@ -130,17 +130,41 @@ describe('/goal: keep working until a check says the goal is met', () => {
     expect(lastText(p.work[6]!)).toContain('The last check said: c');
   });
 
-  it('pauses after turns in a row without a single tool call', async () => {
+  it('nudges the model to act after 5 turns without a tool call, every idle turn after, and never pauses for it', async () => {
     const p = new GoalProvider(
-      [say('I will do it.'), say('Working on it.'), say('Almost.')],
-      [verdict('not_met', 'nothing was done'), verdict('not_met', 'still nothing'), verdict('not_met', 'no')],
+      [
+        ...[
+          'I will do it.',
+          'Planning.',
+          'Still planning.',
+          'Thinking it over.',
+          'Almost ready.',
+          'Any moment now.',
+        ].map((t) => say(t)),
+        ...worked(1),
+        say('Did it.'),
+      ],
+      [
+        ...Array.from({ length: 7 }, (_, i) => verdict('not_met', `nothing done ${i}`)),
+        verdict('met', 'The file is there.'),
+      ],
     );
-    const { agent } = makeAgent(ws.dir, p);
+    const { agent, events } = makeAgent(ws.dir, p);
     agent.startGoal('a file exists');
     await agent.settled();
-    expect(agent.goal?.status).toBe('paused');
-    expect(agent.goal?.note).toContain('3 turns in a row without a tool call');
-    expect(p.work).toHaveLength(3);
+    expect(agent.goal?.status).toBe('met');
+    const sent = p.work.map(lastText);
+    const nudged = (t: string) => t.includes('without using a tool');
+    // Turns 1-4 were idle without a nudge; the message after the 5th idle turn nudges, and so does the next.
+    expect(sent.slice(1, 5).some(nudged)).toBe(false);
+    expect(sent[5]).toContain('You have gone 5 turns in a row without using a tool');
+    expect(sent[6]).toContain('You have gone 6 turns in a row without using a tool');
+    // Once it used a tool, the count starts over: no nudge.
+    expect(nudged(sent.at(-1)!)).toBe(false);
+    expect(
+      events.some((e) => e.type === 'goal' && e.level === 'warn' && e.message?.includes('Nudged to act')),
+    ).toBe(true);
+    expect(events.some((e) => e.type === 'goal' && e.goal?.status === 'paused')).toBe(false);
   });
 
   it('stops when the check judges the goal impossible', async () => {
