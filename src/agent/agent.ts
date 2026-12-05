@@ -461,6 +461,8 @@ export class Agent {
     this.judging?.abort();
     this.o.session = s;
     this.holdReopenedGoal();
+    // The UIs show the goal of the session they are on: the new one's, or none.
+    this.emit({ type: 'goal', goal: this.goal, checking: false });
     this.readState.clear();
     this.reported = undefined;
     this.todos = [];
@@ -640,6 +642,8 @@ export class Agent {
         this.emit({ type: 'goal', goal: cur, checking: false });
         return;
       }
+      // Gates added or removed while the check ran: its verdict was reached without them. Check again.
+      if (cur.gates.join('\0') !== g.gates.join('\0')) continue;
       const next: GoalState = { ...cur, idleTurns: idle, lastReason: verdict.reason };
       if (verdict.verdict === 'met') {
         this.saveGoal(
@@ -875,6 +879,9 @@ export class Agent {
         this.emit({ type: 'error', message: friendly(e) });
       }
     } finally {
+      // Esc after the last reply (during the learning reflection, say) still interrupted the turn: report it as
+      // such, so a goal pauses instead of checking and starting another turn.
+      if (signal.aborted) stop = 'aborted';
       this.running = false;
       this.controller = undefined;
       this.emit({ type: 'turn_end', stopReason: stop });
