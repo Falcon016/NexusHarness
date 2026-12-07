@@ -3,13 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { hostname } from 'node:os';
 import { Agent, type AgentHooks } from './agent/agent.js';
 import { Broker } from './agent/broker.js';
-import {
-  buildSystemPrompt,
-  INSTRUCTIONS_LIMIT,
-  loadProjectInstructions,
-  takeSnapshot,
-  type PromptSnapshot,
-} from './agent/prompt.js';
+import { buildSystemPrompt, settingsNote, takeSnapshot, type PromptSnapshot } from './agent/prompt.js';
 import type { HistorySource } from './agent/history.js';
 import { Session, sessionDir } from './agent/session.js';
 import { sessionsTool } from './tools/sessions.js';
@@ -303,13 +297,6 @@ export class Runtime {
       (f) => (f.startsWith(paths.config) || trusted) && existsSync(f),
     );
     const systemOverride = systemFile ? readFileSync(systemFile, 'utf8') : undefined;
-    if (!systemOverride)
-      for (const d of loadProjectInstructions(opts.cwd, paths.config))
-        if (d.cutFrom)
-          warnings.push(
-            `${d.path} is ${d.cutFrom.toLocaleString('en-US')} characters: only the first ` +
-              `${INSTRUCTIONS_LIMIT.toLocaleString('en-US')} go into the prompt. Shorten it or move detail into other files.`,
-          );
 
     const dir = sessionDir(paths.data, projectKey(opts.cwd));
     const session = resolveSession(opts, dir);
@@ -334,6 +321,7 @@ export class Runtime {
       session,
       approver: (req, sig) => rt.broker.approver(req, sig),
       system: () => rt.systemPrompt('main'),
+      settingsNote: () => rt.settingsNoteFor('main'),
       hooks: ext.hooks,
       learner,
     });
@@ -579,18 +567,45 @@ export class Runtime {
     return path;
   }
 
-  private snapshots = new Map<string, { key: string; snapshot: PromptSnapshot }>();
+  private snapshots = new Map<
+    string,
+    { key: string; snapshot: PromptSnapshot; told: { mode: ApprovalMode; sandbox: string } }
+  >();
 
-  /** Instruction files and date, read again only for a new conversation or after a compaction. */
-  private promptSnapshot(agentId: string): PromptSnapshot {
+  /**
+   * Instruction files, date, approval mode and sandbox, as the system prompt states them: taken again only for a
+   * new conversation, after a compaction or on /reload.
+   */
+  private heldPrompt(agentId: string) {
     const session = agentId === 'main' ? this.agent.session : this.swarm?.agent(agentId)?.session;
     const key = `${session?.id}:${session?.compactionId}`;
     let held = this.snapshots.get(agentId);
     if (held?.key !== key) {
-      held = { key, snapshot: takeSnapshot(this.cwd, this.loaded.paths.config) };
+      const now = { mode: this.policy.mode, sandbox: this.sandbox.describe() };
+      held = { key, snapshot: { ...takeSnapshot(this.cwd, this.loaded.paths.config), ...now }, told: now };
       this.snapshots.set(agentId, held);
     }
-    return held.snapshot;
+    return held;
+  }
+
+  private promptSnapshot(agentId: string): PromptSnapshot {
+    return this.heldPrompt(agentId).snapshot;
+  }
+
+  /**
+   * Asked by an agent before each request: if the approval mode or sandbox changed since it was last told, the
+   * note that tells it (the system prompt keeps saying what it said, so the server's cache stays valid).
+   */
+  settingsNoteFor(agentId: string): string | undefined {
+    const held = this.heldPrompt(agentId);
+    const now = { mode: this.policy.mode, sandbox: this.sandbox.describe() };
+    const change = {
+      ...(now.mode !== held.told.mode ? { mode: now.mode } : {}),
+      ...(now.sandbox !== held.told.sandbox ? { sandbox: now.sandbox } : {}),
+    };
+    if (!change.mode && !change.sandbox) return undefined;
+    held.told = now;
+    return settingsNote(change);
   }
 
   /** Read the instruction files and date again at the next request (/reload). */
@@ -1213,6 +1228,7 @@ export class Runtime {
           session: Session.open(store.sessionFile(cfg.name), this.cwd),
           approver: (req, sig) => this.broker.approver(req, sig),
           system: () => this.systemPrompt(cfg.name),
+          settingsNote: () => this.settingsNoteFor(cfg.name),
           hooks: this.hooks,
           services: {
             swarm: member,

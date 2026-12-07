@@ -70,6 +70,7 @@ const userText = (m: Message): string | undefined => {
     !t.startsWith(TODO_CHECK) &&
     !t.startsWith(LOOP_NOTE) &&
     !t.startsWith(THINK_NOTE) &&
+    !t.startsWith('[Settings changed]') &&
     !t.startsWith('[Summary of the earlier conversation')
     ? t
     : undefined;

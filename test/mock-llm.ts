@@ -45,7 +45,13 @@ export function startMockLlm(
         tools?: unknown[];
       };
       requests.push(j);
-      const last = j.messages.at(-1)!;
+      // A settings note (the user switched mode) is the harness talking, not the user: answer what came before it.
+      const isNote = (m: (typeof j.messages)[number]) =>
+        m.role === 'user' &&
+        String(typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).includes(
+          '[Settings changed]',
+        );
+      const last = j.messages.findLast((m) => !isNote(m)) ?? j.messages.at(-1)!;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const send = (o: object) => res.write(`data: ${JSON.stringify(o)}\n\n`);
       const reason = (t: string) => {
