@@ -13,8 +13,8 @@ import type { UiStore } from './store.js';
 import type { Theme } from './theme.js';
 import { Footer, ItemView, LiveArea, type BannerInfo } from './views.js';
 
-/** Shift+Tab's cycle. Bypass is left out, so it is never one keypress away; from bypass, Shift+Tab goes to ask. */
-const MODE_ORDER: ApprovalMode[] = ['ask', 'edits', 'auto', 'plan'];
+/** Shift+Tab's cycle, through every mode. */
+const MODE_ORDER: ApprovalMode[] = ['ask', 'edits', 'auto', 'plan', 'bypass'];
 /** How many transcript entries are printed again when the screen is redrawn. */
 const REPRINT_KEEP = 250;
 
@@ -270,7 +270,6 @@ export function App({ runtime, store, theme, initialPrompt }: Props) {
   );
 
   const cycleMode = useCallback(() => {
-    // indexOf is -1 for bypass, so the next one is ask.
     const next = MODE_ORDER[(MODE_ORDER.indexOf(runtime.policy.mode) + 1) % MODE_ORDER.length]!;
     runtime.setApprovalMode(next);
   }, [runtime]);

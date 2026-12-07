@@ -41,10 +41,10 @@ It has **no default model**: you pick one, and the harness reads that model's re
 - **Web dashboard you can self-host.** `nexus serve` gives you the whole harness in a browser: sessions, streaming
   chat, approvals, a context meter with the compaction line, swarm roster, live browser view. Token login, loopback by
   default, strict CSP, no external requests. [Details](docs/web.md).
-- **Five approval modes.** `ask`, `edits`, `auto`, `plan` — switch live with <kbd>Shift</kbd>+<kbd>Tab</kbd> — and
-  `bypass` (`/mode bypass`), which never asks. Per-tool allow/ask/deny rules on top. A hard blocklist (`rm -rf /`, fork
-  bombs, disk formatting) applies in every mode, and escalations (`sudo`, `git push`, `curl | sh`, `npm publish`...)
-  require a human in every mode but `bypass`.
+- **Five approval modes.** `ask`, `edits`, `auto`, `plan` and `bypass` — switch live with <kbd>Shift</kbd>+<kbd>Tab</kbd>.
+  Per-tool allow/ask/deny rules on top. A hard blocklist (`rm -rf /`, `rm -rf ~`, fork bombs) applies in every mode,
+  and escalations (`sudo`, `git push`, `curl | sh`, `npm publish`...) require a human in every mode but `bypass`,
+  which never asks: it may clean up with `rm -rf`, and formats a disk only if you asked for that or the task needs it.
 - **Layered sandbox.** `off`, `guard` (file tools confined to the workspace, symlink-safe, deny-globs for `.env` / keys,
   secrets scrubbed from the environment of every command) and `container` (every command runs in a throw-away Docker
   container: no host env, no network by default, capabilities dropped, resource-limited).

@@ -153,19 +153,36 @@ export function isReadOnlyCommand(command: string): boolean {
   });
 }
 
-/** Patterns that are never run, in any approval mode. */
-const HARD_DENY: [RegExp, string][] = [
+/**
+ * Patterns that are never run. `bypass: true` marks the ones bypass mode lets through: clearing out the working
+ * folder (`rm -rf *`), which is how an agent cleans up after itself. Deleting the filesystem root or the home
+ * folder is never cleanup and stays blocked in every mode.
+ */
+const HARD_DENY: [RegExp, string, { bypass?: boolean }?][] = [
   [
-    /\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(--no-preserve-root\s+)?(\/|~|\$HOME|\*)(\s|$)/,
+    /\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(--no-preserve-root\s+)?(\/|~|\$HOME|\$\{HOME\})\/?(\s|$)/,
     'recursive delete of root or home',
   ],
+  [/\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+\*(\s|$)/, 'recursive delete of everything here', { bypass: true }],
   [/:\(\)\s*\{\s*:\|:&\s*\};:/, 'fork bomb'],
-  [/\bmkfs(\.\w+)?\b/, 'filesystem formatting'],
-  [/\bdd\b[^|;&]*\bof=\/dev\/(sd|nvme|hd|disk)/, 'raw disk write'],
-  [/>\s*\/dev\/(sd|nvme|hd|disk)/, 'raw disk write'],
-  [/\bformat\s+[a-zA-Z]:/i, 'drive formatting'],
   [/\bRemove-Item\b[^|;]*-Recurse[^|;]*\s+[a-zA-Z]:\\\s*$/i, 'recursive delete of a drive root'],
   [/\bdel\s+\/[fsq]+\s+[a-zA-Z]:\\/i, 'recursive delete of a drive root'],
+];
+
+/**
+ * Commands that format, wipe or overwrite a whole disk or partition. Refused in every mode but bypass; there they
+ * run only when the user asked for it or the task needs it (Agent checks, without asking the user).
+ */
+const DISK_FORMAT: [RegExp, string][] = [
+  [/\bmkfs(\.\w+)?\b|\bmke2fs\b|\bmkswap\b|\bnewfs(_\w+)?\b/, 'filesystem formatting'],
+  [/\bdd\b[^|;&]*\bof=\/dev\/(sd|nvme|hd|disk|mmcblk|vd|xvd)/, 'raw disk write'],
+  [/>\s*\/dev\/(sd|nvme|hd|disk|mmcblk|vd|xvd)/, 'raw disk write'],
+  [/\bformat(\.com)?\s+[a-zA-Z]:/i, 'drive formatting'],
+  [/\b(wipefs|blkdiscard)\b|\bsgdisk\b[^|;&]*(-Z\b|--zap)|\bparted\b[^|;&]*\bmklabel\b/, 'wiping a disk'],
+  [
+    /\b(Format-Volume|Clear-Disk|Initialize-Disk)\b|\bdiskpart\b|\bdiskutil\s+(eraseDisk|eraseVolume|reformat|zeroDisk|randomDisk)\b/i,
+    'drive formatting',
+  ],
 ];
 
 /** Patterns that always require a human, even in auto mode. */
@@ -187,8 +204,19 @@ const ESCALATE: [RegExp, string][] = [
   [/\bdocker\s+(run|exec)\b[^|;]*--privileged/, 'privileged container'],
 ];
 
-export function hardDenyReason(command: string): string | undefined {
-  return HARD_DENY.find(([re]) => re.test(command))?.[1];
+/**
+ * Why a command is never run, if it is one of those. Disk formatting counts too, except in bypass mode, where
+ * `diskFormatReason` decides instead.
+ */
+export function hardDenyReason(command: string, opts: { bypass?: boolean } = {}): string | undefined {
+  const hit = HARD_DENY.find(([re, , o]) => re.test(command) && !(opts.bypass && o?.bypass));
+  if (hit) return hit[1];
+  return opts.bypass ? undefined : diskFormatReason(command);
+}
+
+/** Why a command formats, wipes or overwrites a disk, if it does. */
+export function diskFormatReason(command: string): string | undefined {
+  return DISK_FORMAT.find(([re]) => re.test(command))?.[1];
 }
 
 export function escalationReason(command: string): string | undefined {

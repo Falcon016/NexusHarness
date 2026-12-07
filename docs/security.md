@@ -30,13 +30,22 @@ untrusted work, use `--sandbox container`.
 ## Bypass mode
 
 `bypass` asks for nothing. Escalations that `auto` still stops for (`sudo`, `git push`, `curl | sh`, `npm publish`),
-`ask` rules and a sentry shield's own request for approval all run at once. Two things still hold: the hard
-blocklist (`rm -rf /`, `rm -rf ~`, fork bombs, disk formatting) and your `deny` rules. The sandbox is unchanged:
-`guard` still confines the file tools, and `container` still holds commands in the container. Bypass is left out of
-the <kbd>Shift</kbd>+<kbd>Tab</kbd> cycle so it is never one keypress away; set it with `/mode bypass`,
-`--approval bypass` or `approval.mode`, and <kbd>Shift</kbd>+<kbd>Tab</kbd> leaves it for `ask`. With the
-sandbox `off` it runs anything the model writes with your full privileges: pair it with `container` for work you
-do not watch.
+`ask` rules and a sentry shield's own request for approval all run at once.
+
+- **Recursive deletes run**, including `rm -rf *`, so the agent can clean up after itself. Deleting the filesystem
+  root, the home folder or a drive root (`rm -rf /`, `rm -rf ~`, `rm -rf $HOME`) is never cleanup and stays blocked.
+- **Disk formatting** (`mkfs`, `dd` or `>` onto a disk device, `wipefs`, `parted … mklabel`, `sgdisk --zap`,
+  `format D:`, `Format-Volume`, `Clear-Disk`, `diskpart`, `diskutil eraseDisk`) is blocked in every other mode. In
+  bypass it runs, without asking you, when either is true: one of your messages (or the `/goal`) asks for a disk to be
+  formatted, wiped or partitioned; or, if none does, a separate check (the model, asked on the conversation with no
+  tools and no reasoning) finds the task cannot be done without it. An unclear answer is a no, and the agent is told
+  to do the task another way.
+- **Still refused:** the fork bomb and root/home deletes above, and your `deny` rules.
+
+The sandbox is unchanged: `guard` still confines the file tools, and `container` still holds commands in the
+container. Bypass is part of the <kbd>Shift</kbd>+<kbd>Tab</kbd> cycle (ask → edits → auto → plan → bypass) and shows
+in red; `/mode bypass`, `--approval bypass` and `approval.mode` set it too. With the sandbox `off` it runs anything
+the model writes with your full privileges: pair it with `container` for work you do not watch.
 
 ## Conversation integrity
 

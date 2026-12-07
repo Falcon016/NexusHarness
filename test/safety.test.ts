@@ -168,6 +168,59 @@ describe('policy engine', () => {
     expect(e.decide(bash, { command: 'rm -rf ~' }).action).toBe('deny');
   });
 
+  it('bypass mode may clean up with rm -rf, but never deletes the filesystem root or home', () => {
+    const e = engine('bypass');
+    for (const command of ['rm -rf *', 'rm -rf build dist', 'rm -rf ./out/*', 'rm -rf node_modules'])
+      expect(e.decide(bash, { command }).action, command).toBe('allow');
+    for (const command of [
+      'rm -rf /',
+      'rm -rf ~',
+      'rm -rf ~/',
+      'rm -rf $HOME',
+      'rm -rf --no-preserve-root /',
+    ])
+      expect(e.decide(bash, { command }).action, command).toBe('deny');
+    // Outside bypass, clearing everything here is still refused, and other recursive deletes ask.
+    expect(engine('auto').decide(bash, { command: 'rm -rf *' }).action).toBe('deny');
+    expect(engine('auto').decide(bash, { command: 'rm -rf build' }).action).toBe('ask');
+  });
+
+  it('disk formatting is refused in every mode but bypass, where it is verified instead of asked', () => {
+    const formats = [
+      'mkfs.ext4 /dev/sdb1',
+      'sudo mkfs -t vfat /dev/sdc',
+      'dd if=/dev/zero of=/dev/sda bs=1M',
+      'cat image.iso > /dev/sdb',
+      'format D: /FS:NTFS',
+      'wipefs -a /dev/sdb',
+      'sgdisk --zap-all /dev/nvme0n1',
+      'parted /dev/sdb mklabel gpt',
+      'Format-Volume -DriveLetter E -FileSystem exFAT',
+      'Clear-Disk -Number 1 -RemoveData',
+      'diskutil eraseDisk FAT32 USB /dev/disk4',
+    ];
+    for (const command of formats) {
+      for (const mode of ['ask', 'edits', 'auto'] as const)
+        expect(engine(mode).decide(bash, { command }).action, `${mode}: ${command}`).toBe('deny');
+      expect(engine('bypass').decide(bash, { command }).action, command).toBe('verify');
+    }
+    // A deny rule still wins in bypass.
+    expect(
+      engine('bypass', [{ tool: 'bash', match: '*mkfs*', action: 'deny' }]).decide(bash, {
+        command: 'mkfs.ext4 /dev/sdb1',
+      }).action,
+    ).toBe('deny');
+    // Ordinary commands that only mention a disk are not formatting.
+    for (const command of [
+      'lsblk',
+      'df -h',
+      'dd if=/dev/sda of=disk.img',
+      'npm run format',
+      'prettier --write .',
+    ])
+      expect(engine('bypass').decide(bash, { command }).action, command).toBe('allow');
+  });
+
   it('applies rules with deny > ask > allow precedence', () => {
     const e = engine('auto', [
       { tool: 'bash', match: 'npm *', action: 'allow' },

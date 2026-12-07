@@ -661,7 +661,7 @@ export const BUILTINS: BuiltinCommand[] = [
         runtime.setApprovalMode(m);
         if (m === 'bypass')
           store.notice(
-            'Bypass: nothing asks first, including sudo, git push and curl | sh. Only the blocklist and your deny rules stop a call. Shift+Tab leaves it.',
+            'Bypass: nothing asks first, including sudo, git push, curl | sh and rm -rf. Disk formatting runs only if you asked for it or the task needs it. Only the blocklist and your deny rules stop a call.',
             'warn',
           );
         if ((m === 'auto' || m === 'bypass') && runtime.sandbox.mode === 'off')

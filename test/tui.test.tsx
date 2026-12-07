@@ -501,11 +501,11 @@ describe('interactive UI', () => {
     }
   });
 
-  it('/mode bypass warns and shows in the footer; shift+tab never lands on it and leaves it for ask', async () => {
+  it('shift+tab cycles through every mode, bypass included; /mode bypass warns', async () => {
     const ui = await boot('ask');
     try {
       await until(() => ui.screen().includes('NexusHarness'));
-      for (const want of ['edits', 'auto', 'plan', 'ask'] as const) {
+      for (const want of ['edits', 'auto', 'plan', 'bypass', 'ask'] as const) {
         ui.key('\u001b[Z');
         await until(() => ui.runtime.policy.mode === want);
       }
@@ -513,9 +513,7 @@ describe('interactive UI', () => {
       ui.key('\r');
       await until(() => ui.runtime.policy.mode === 'bypass');
       await until(() => ui.screen().includes('Bypass: nothing asks first'));
-      expect(ui.screen()).toContain('bypass');
-      ui.key('\u001b[Z');
-      await until(() => ui.runtime.policy.mode === 'ask');
+      expect(ui.screen()).toContain('rm -rf');
     } finally {
       await ui.stop();
     }

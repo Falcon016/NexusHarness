@@ -1459,7 +1459,7 @@ function wire() {
       await api(`/api/sessions/${S.id}/settings`, { method: 'POST', body: { mode: e.target.value } });
       if (e.target.value === 'bypass')
         toast(
-          'Bypass: nothing asks first, not even sudo or git push. Only the blocklist and deny rules stop a call.',
+          'Bypass: nothing asks first, not even sudo, git push or rm -rf. Disk formatting runs only if you asked for it or the task needs it.',
           'error',
         );
       refreshSessions(); // the session list shows the mode too; do not wait for the next poll

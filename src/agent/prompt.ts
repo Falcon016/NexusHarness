@@ -23,7 +23,7 @@ const MODE_TEXT: Record<ApprovalMode, string> = {
   edits: 'File edits are applied automatically; commands and network actions need approval.',
   auto: 'Actions run without prompting (a blocklist still applies). Be careful and deliberate.',
   bypass:
-    'Nothing asks the user first: every action runs as soon as you call it (only a blocklist of destructive commands is refused). You are trusted with that; be careful and deliberate, and never do something irreversible the user did not ask for.',
+    'Nothing asks the user first: every action runs as soon as you call it, including recursive deletes (only deleting the filesystem root or home folder is refused). Formatting or wiping a disk runs only if the user asked for it or the task cannot be done without it. You are trusted with that; be careful and deliberate, clean up only what you made, and never do something irreversible the user did not ask for.',
   plan: 'PLAN MODE: you are read-only. Investigate, then present a clear step-by-step plan. Do not attempt to change anything.',
 };
 
