@@ -105,6 +105,9 @@ port is also 11434, so if you run llama.cpp there, override `providers.llamacpp.
 ## Instructions, skills, templates
 
 - `AGENTS.md` / `NEXUSHARNESS.md`: read from the config dir and every directory from `/` down to the working directory.
+  The first 20,000 characters of each are used; a longer file is marked as cut off and reported at startup.
+  They are read once per conversation, with the date, so that a local server can keep reusing its prompt cache.
+  Edits take effect in a new conversation (`/clear`, `/resume`), after a compaction, or with `/reload`.
 - `SYSTEM.md` in the config dir (or a trusted project's `.nexusharness/`) replaces the built-in system prompt.
 - `skills/<name>/SKILL.md` with `name` and `description` front-matter: listed to the model, loaded on demand. Other
   files in the skill's folder (playbooks, scripts, templates) are listed when it loads and read with the skill tool's

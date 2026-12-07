@@ -4,6 +4,12 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Editing `AGENTS.md` no longer makes the server re-read the conversation.** The system prompt was rebuilt for
+  every request, reading the instruction files and the date again, so an edit (or midnight UTC) changed the start
+  of the prompt and the server's cache was lost. Both are now held for the conversation and read again for a new
+  one, after a compaction, or with the new `/reload` command.
+- **A long instruction file is no longer cut off silently.** Only the first 20,000 characters are used, as before;
+  now the prompt says where it was cut and startup warns you.
 - **Bypass mode (`/mode bypass`, `--approval bypass`, Shift+Tab).** Never asks: escalations (`sudo`, `git push`,
   `curl | sh`), `ask` rules and sentry shields run without approval, and recursive deletes run (`rm -rf *` included)
   so the agent can clean up. Disk formatting, blocked in every other mode, runs only when you asked for it or a check
