@@ -168,6 +168,15 @@ describe('policy engine', () => {
     expect(e.decide(bash, { command: 'rm -rf ~' }).action).toBe('deny');
   });
 
+  it('the rm blocklist catches split flags and cannot be made to backtrack for long', () => {
+    for (const command of ['rm -r -f /', 'rm -f -r ~', 'rm -R --force $HOME', 'rm -rf -- /'])
+      expect(hardDenyReason(command), command).toBe('recursive delete of root or home');
+    const start = Date.now();
+    hardDenyReason(`rm ${'-rfrf '.repeat(40)}x`, { bypass: true });
+    hardDenyReason(`rm ${'-ff '.repeat(5000)}x`);
+    expect(Date.now() - start).toBeLessThan(200);
+  });
+
   it('bypass mode may clean up with rm -rf, but never deletes the filesystem root or home', () => {
     const e = engine('bypass');
     for (const command of ['rm -rf *', 'rm -rf build dist', 'rm -rf ./out/*', 'rm -rf node_modules'])

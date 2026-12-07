@@ -158,12 +158,10 @@ export function isReadOnlyCommand(command: string): boolean {
  * folder (`rm -rf *`), which is how an agent cleans up after itself. Deleting the filesystem root or the home
  * folder is never cleanup and stays blocked in every mode.
  */
+// The flags part, (?:-[\w-]+\s+)+, cannot backtrack badly: each flag ends at whitespace and the next starts with "-".
 const HARD_DENY: [RegExp, string, { bypass?: boolean }?][] = [
-  [
-    /\brm\s+(-(?:(?:[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*)|(?:[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*)|(?:rf[a-zA-Z]*)|(?:fr[a-zA-Z]*))\s+)+(--no-preserve-root\s+)?(\/|~|\$HOME|\$\{HOME\})\/?(\s|$)/,
-    'recursive delete of root or home',
-  ],
-  [/\brm\s+(-(?:(?:[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*)|(?:[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*)|(?:rf[a-zA-Z]*)|(?:fr[a-zA-Z]*))\s+)+\*(\s|$)/, 'recursive delete of everything here', { bypass: true }],
+  [/\brm\s+(?:-[\w-]+\s+)+(?:\/|~|\$HOME|\$\{HOME\})\/?(?:\s|$)/, 'recursive delete of root or home'],
+  [/\brm\s+(?:-[\w-]+\s+)+\*(?:\s|$)/, 'recursive delete of everything here', { bypass: true }],
   [/:\(\)\s*\{\s*:\|:&\s*\};:/, 'fork bomb'],
   [/\bRemove-Item\b[^|;]*-Recurse[^|;]*\s+[a-zA-Z]:\\\s*$/i, 'recursive delete of a drive root'],
   [/\bdel\s+\/[fsq]+\s+[a-zA-Z]:\\/i, 'recursive delete of a drive root'],
