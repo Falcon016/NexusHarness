@@ -41,9 +41,10 @@ It has **no default model**: you pick one, and the harness reads that model's re
 - **Web dashboard you can self-host.** `nexus serve` gives you the whole harness in a browser: sessions, streaming
   chat, approvals, a context meter with the compaction line, swarm roster, live browser view. Token login, loopback by
   default, strict CSP, no external requests. [Details](docs/web.md).
-- **Four approval modes.** `ask`, `edits`, `auto`, `plan` — switch live with <kbd>Shift</kbd>+<kbd>Tab</kbd>. Per-tool
-  allow/ask/deny rules on top. A hard blocklist (`rm -rf /`, fork bombs, disk formatting) applies in every mode, and
-  escalations (`sudo`, `git push`, `curl | sh`, `npm publish`...) always require a human, even in `auto`.
+- **Five approval modes.** `ask`, `edits`, `auto`, `plan` and `bypass` — switch live with <kbd>Shift</kbd>+<kbd>Tab</kbd>.
+  Per-tool allow/ask/deny rules on top. A hard blocklist (`rm -rf /`, `rm -rf ~`, fork bombs) applies in every mode,
+  and escalations (`sudo`, `git push`, `curl | sh`, `npm publish`...) require a human in every mode but `bypass`,
+  which never asks: it may clean up with `rm -rf`, and formats a disk only if you asked for that or the task needs it.
 - **Layered sandbox.** `off`, `guard` (file tools confined to the workspace, symlink-safe, deny-globs for `.env` / keys,
   secrets scrubbed from the environment of every command) and `container` (every command runs in a throw-away Docker
   container: no host env, no network by default, capabilities dropped, resource-limited).
@@ -157,7 +158,7 @@ not report one, 32,768 tokens is assumed and you are told; set `"contextWindows"
 | --------------------------------------------------------------- | ------------------------------------------------------------------- |
 | `/model [provider/model]`                                       | Pick a model (lists what your providers offer); saved for next time |
 | `/login [provider]` · `/logout [provider]`                      | Swap a server address or add one; save or remove an API key         |
-| `/mode [ask\|edits\|auto\|plan]`                                | Approval mode                                                       |
+| `/mode [ask\|edits\|auto\|plan\|bypass]`                        | Approval mode                                                       |
 | `/sandbox [off\|guard\|container]`                              | Sandbox level                                                       |
 | `/swarm duo\|trio\|quad\|custom`                                | Start a team (2, 3 or 4 agents, or one you put together)            |
 | `/nodes`                                                        | The machines on the mesh: up or down, GPUs, models, how busy        |
@@ -191,12 +192,13 @@ npm run live-check -- llamacpp/<model> 8192     # replies? uses tools? survives 
 
 ## Approval modes
 
-| Mode    | Reads | File edits | Commands / network / browser actions | Notes                                       |
-| ------- | :---: | :--------: | :----------------------------------: | ------------------------------------------- |
-| `ask`   |   ✓   |    asks    |                 asks                 | Read-only shell commands (`git status`) run |
-| `edits` |   ✓   |     ✓      |                 asks                 |                                             |
-| `auto`  |   ✓   |     ✓      |                  ✓                   | Blocklist + escalations still apply         |
-| `plan`  |   ✓   |  refused   |               refused                | The agent can only investigate and plan     |
+| Mode     | Reads | File edits | Commands / network / browser actions | Notes                                                                                   |
+| -------- | :---: | :--------: | :----------------------------------: | --------------------------------------------------------------------------------------- |
+| `ask`    |   ✓   |    asks    |                 asks                 | Read-only shell commands (`git status`) run                                             |
+| `edits`  |   ✓   |     ✓      |                 asks                 |                                                                                         |
+| `auto`   |   ✓   |     ✓      |                  ✓                   | Blocklist + escalations still apply                                                     |
+| `plan`   |   ✓   |  refused   |               refused                | The agent can only investigate and plan                                                 |
+| `bypass` |   ✓   |     ✓      |                  ✓                   | Never asks; blocklist + `deny` rules still apply ([more](docs/security.md#bypass-mode)) |
 
 Rules refine any mode (`deny` beats `ask` beats `allow`):
 
@@ -272,7 +274,7 @@ install code you trust.
 <img src="assets/logo.png" alt="The NexusHarness logo: an N whose diagonal links glowing nodes, inside a ring of nodes" width="140" align="right">
 
 The terminal UI and the dashboard share one palette, taken from the logo: black, electric blue, a cyan accent,
-cool white text, and a few status colours (amber for "asks first", teal for edits, pink for auto, sky blue for plan).
+cool white text, and a few status colours (amber for "asks first", teal for edits, pink for auto, sky blue for plan, red for bypass).
 Blue marks what you can act on, what is selected, and what is running. In the terminal the logo is `◉`, a glowing node
 in its ring, and the welcome panel has Nex, a small agent robot in pixel art. The terminal's own background is left
 alone; matching black-and-blue schemes for Windows Terminal, Ghostty and Alacritty are in

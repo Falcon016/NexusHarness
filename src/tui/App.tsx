@@ -13,7 +13,8 @@ import type { UiStore } from './store.js';
 import type { Theme } from './theme.js';
 import { Footer, ItemView, LiveArea, type BannerInfo } from './views.js';
 
-const MODE_ORDER: ApprovalMode[] = ['ask', 'edits', 'auto', 'plan'];
+/** Shift+Tab's cycle, through every mode. */
+const MODE_ORDER: ApprovalMode[] = ['ask', 'edits', 'auto', 'plan', 'bypass'];
 /** How many transcript entries are printed again when the screen is redrawn. */
 const REPRINT_KEEP = 250;
 

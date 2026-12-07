@@ -1,10 +1,14 @@
 import type { ApprovalMode, Rule } from '../config/schema.js';
-import { escalationReason, hardDenyReason, isReadOnlyCommand } from '../tools/bash.js';
+import { diskFormatReason, escalationReason, hardDenyReason, isReadOnlyCommand } from '../tools/bash.js';
 import type { AnyTool } from '../tools/types.js';
 import { globMatch } from '../util/glob.js';
 
 export interface Decision {
-  action: 'allow' | 'ask' | 'deny';
+  /**
+   * `verify`: bypass mode only, for a command that formats a disk. It runs if the user asked for that or the task
+   * needs it; the agent checks, without asking the user.
+   */
+  action: 'allow' | 'ask' | 'deny' | 'verify';
   reason: string;
 }
 
@@ -33,6 +37,10 @@ function wildcard(pattern: string, value: string): boolean {
  * Precedence (first hit wins): hard blocklist → deny rules → plan-mode read-only →
  * ask rules → escalations (sudo, push, curl|sh ...) → allow rules → session grants →
  * read-only shell commands → the mode's default.
+ *
+ * Bypass mode stops after the deny rules: everything else runs without asking,
+ * including what `auto` still asks about (ask rules, escalations, a sentry shield). Its blocklist is shorter
+ * (`rm -rf *` may run), and disk formatting is verified instead of refused.
  */
 export class PolicyEngine {
   mode: ApprovalMode;
@@ -67,8 +75,9 @@ export class PolicyEngine {
     const arg = tool.primaryArg?.(input as never);
     const isShell = tool.risk === 'exec' && tool.name === 'bash';
 
+    const bypass = this.mode === 'bypass';
     if (isShell && arg) {
-      const bad = hardDenyReason(arg);
+      const bad = hardDenyReason(arg, { bypass });
       if (bad) return { action: 'deny', reason: `Blocked: ${bad}` };
     }
 
@@ -89,9 +98,15 @@ export class PolicyEngine {
       };
     }
 
-    // Some tools decide for themselves, whatever the mode or earlier answers (a sentry shield).
+    // Some tools decide for themselves, whatever the mode or earlier answers (a sentry shield asks). Not in bypass.
     const own = tool.approval?.(input as never);
-    if (own) return own;
+    if (own && this.mode !== 'bypass') return own;
+
+    if (bypass) {
+      const disk = isShell && arg ? diskFormatReason(arg) : undefined;
+      if (disk) return { action: 'verify', reason: disk };
+      return { action: 'allow', reason: 'Bypass mode: no approvals' };
+    }
 
     const ask = matching.find((r) => r.action === 'ask');
     if (ask) return { action: 'ask', reason: `Rule ${ruleLabel(ask)} requires approval` };
@@ -113,6 +128,7 @@ export class PolicyEngine {
 
     switch (this.mode) {
       case 'auto':
+      case 'bypass':
         return { action: 'allow', reason: 'Auto-approve mode' };
       case 'plan':
         return { action: 'allow', reason: 'Read-only tool' };

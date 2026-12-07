@@ -13,8 +13,9 @@ import {
 } from '../llm/types.js';
 import { BUDGET_MESSAGE } from '../llm/thinking.js';
 import { isNoVisionError, ProviderError } from '../llm/types.js';
-import type { PolicyEngine } from '../policy/engine.js';
+import type { Decision, PolicyEngine } from '../policy/engine.js';
 import { describeGrant, grantKey } from '../policy/engine.js';
+import { asksForDiskFormat, diskFormatPrompt, parseRequired } from '../policy/disk-format.js';
 import type { Sandbox } from '../sandbox/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { AnyTool, ToolContext, ToolResult, TodoItem, Question } from '../tools/types.js';
@@ -774,15 +775,75 @@ export class Agent {
    * system prompt, tools and messages as the conversation with one more message at the end, so a llama.cpp
    * server reuses its cache of the conversation instead of processing it again, and keeps that cache afterwards.
    */
-  async aside(prompt: string, maxTokens: number, signal?: AbortSignal): Promise<string> {
+  /**
+   * Bypass mode, a command that formats or wipes a disk: it runs, without asking the user, if the user asked for
+   * disk formatting (in any message of theirs, or the goal) or a separate check finds the task cannot be done
+   * without it. Anything unclear refuses.
+   */
+  private async verifyDiskFormat(command: string, what: string, signal: AbortSignal): Promise<Decision> {
+    const asked = [
+      ...this.o.session
+        .path()
+        .flatMap((e) => (e.type === 'message' && e.message.role === 'user' ? [e.message] : []))
+        .map((m) =>
+          m.content
+            .map((b) => (b.type === 'text' ? b.text : ''))
+            .join('\n')
+            .trim(),
+        )
+        // The harness's own notes ([Goal], [Loop check], a summary...) are not the user's words.
+        .filter((t) => t && !t.startsWith('[')),
+      ...(this.goal ? [this.goal.condition] : []),
+    ];
+    if (asked.some(asksForDiskFormat)) {
+      this.emit({ type: 'status', text: `Disk formatting (${what}) runs: you asked for it.` });
+      return { action: 'allow', reason: 'Bypass mode: the user asked for disk formatting' };
+    }
+    this.emit({ type: 'status', text: `Checking that the task needs disk formatting (${what})…` });
+    let verdict: { required: boolean; reason: string };
+    try {
+      verdict = parseRequired(await this.aside(diskFormatPrompt(command), 300, signal, true));
+    } catch (e) {
+      if (signal.aborted) throw e;
+      verdict = { required: false, reason: `the check failed (${friendly(e)})` };
+    }
+    if (verdict.required) {
+      this.emit({ type: 'status', text: `Disk formatting runs: the task needs it (${verdict.reason})` });
+      return { action: 'allow', reason: `Bypass mode: the task needs disk formatting (${verdict.reason})` };
+    }
+    return {
+      action: 'deny',
+      reason:
+        `${what} only runs when the user asked for it or the task cannot be done without it, and a check found ` +
+        `it is not needed here: ${verdict.reason.replace(/[.!]?$/, '.')} Do the task another way, or explain why it needs this.`,
+    };
+  }
+
+  async aside(
+    prompt: string,
+    maxTokens: number,
+    signal?: AbortSignal,
+    /** Asked while the last reply's tool calls are pending: leave that reply out, so the request is valid. */
+    withoutPendingCalls = false,
+  ): Promise<string> {
     const m = this.o.model;
+    let messages = this.view();
+    if (withoutPendingCalls) {
+      // The view closes unanswered calls with stand-in results; drop those and the reply that made the calls.
+      const at = messages.findLastIndex((m) => m.role === 'assistant');
+      const pending =
+        at >= 0 &&
+        messages[at]!.content.some((b) => b.type === 'tool_use') &&
+        messages.slice(at + 1).every((m) => m.content.every((b) => b.type === 'tool_result'));
+      if (pending) messages = messages.slice(0, at);
+    }
     const sig = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(120_000)]);
     await m.provider.thinkingInfo?.(m.model, sig, this.o.tools.size > 0).catch(() => undefined);
     const r = await assemble(
       m.provider.stream({
         model: m.model,
         system: this.o.system(),
-        messages: [...this.view(), { role: 'user', content: [{ type: 'text', text: prompt }] }],
+        messages: [...messages, { role: 'user', content: [{ type: 'text', text: prompt }] }],
         tools: this.o.tools.specs(),
         maxTokens,
         thinking: false,
@@ -1621,7 +1682,16 @@ export class Agent {
       const description = safeDescribe(tool, input);
       this.emit({ type: 'tool_start', id: call.id, name: call.name, description, input });
 
-      const decision = this.o.policy.decide(tool, input);
+      let decision = this.o.policy.decide(tool, input);
+      if (decision.action === 'verify') {
+        let command = '';
+        try {
+          command = tool.primaryArg?.(input as never) ?? '';
+        } catch {
+          /* no primary argument */
+        }
+        decision = await this.verifyDiskFormat(command, decision.reason, signal);
+      }
       if (decision.action === 'deny') {
         p.early = { content: `Denied: ${decision.reason}`, isError: true };
         this.emit({ type: 'tool_denied', id: call.id, name: call.name, reason: decision.reason });

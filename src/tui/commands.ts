@@ -654,13 +654,21 @@ export const BUILTINS: BuiltinCommand[] = [
   },
   {
     name: 'mode',
-    usage: 'mode [ask|edits|auto|plan]',
+    usage: 'mode [ask|edits|auto|plan|bypass]',
     description: 'Set the approval mode',
     run(args, { runtime, store, overlay, refresh }) {
       const set = (m: ApprovalMode) => {
         runtime.setApprovalMode(m);
-        if (m === 'auto' && runtime.sandbox.mode === 'off')
-          store.notice('Auto-approve with the sandbox OFF: commands run with your full privileges.', 'warn');
+        if (m === 'bypass')
+          store.notice(
+            'Bypass: nothing asks first, including sudo, git push, curl | sh and rm -rf. Disk formatting runs only if you asked for it or the task needs it. Only the blocklist and your deny rules stop a call.',
+            'warn',
+          );
+        if ((m === 'auto' || m === 'bypass') && runtime.sandbox.mode === 'off')
+          store.notice(
+            `${m === 'auto' ? 'Auto-approve' : 'Bypass'} with the sandbox OFF: commands run with your full privileges.`,
+            'warn',
+          );
         store.notice(`Mode → ${m} (${MODE_STYLE[m].hint})`, 'success');
         refresh();
       };

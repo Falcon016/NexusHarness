@@ -106,7 +106,7 @@ describe('policy engine', () => {
   const read = readTool as never;
   const write = writeTool as never;
   const bash = bashTool as never;
-  const engine = (mode: 'ask' | 'edits' | 'auto' | 'plan', rules: Rule[] = []) =>
+  const engine = (mode: 'ask' | 'edits' | 'auto' | 'plan' | 'bypass', rules: Rule[] = []) =>
     new PolicyEngine({ mode, rules });
 
   it('follows the default for each mode', () => {
@@ -129,7 +129,7 @@ describe('policy engine', () => {
   });
 
   it('blocks catastrophic commands in every mode, including auto', () => {
-    for (const mode of ['ask', 'edits', 'auto'] as const) {
+    for (const mode of ['ask', 'edits', 'auto', 'bypass'] as const) {
       expect(engine(mode).decide(bash, { command: 'rm -rf /' }).action).toBe('deny');
       expect(engine(mode).decide(bash, { command: 'rm -rf ~' }).action).toBe('deny');
       expect(engine(mode).decide(bash, { command: ':(){ :|:& };:' }).action).toBe('deny');
@@ -145,6 +145,89 @@ describe('policy engine', () => {
     e.grant(bash, { command: 'git push origin main' });
     expect(e.decide(bash, { command: 'git push --force' }).action).toBe('ask');
     expect(escalationReason('npm publish')).toBeTruthy();
+  });
+
+  it('bypass mode never asks: escalations, ask rules and a tool that asks for itself all run', () => {
+    const e = engine('bypass', [
+      { tool: 'write', match: '**/*.lock', action: 'ask' },
+      { tool: 'bash', match: 'npm publish*', action: 'deny' },
+    ]);
+    expect(e.decide(write, { path: 'a', content: '' }).action).toBe('allow');
+    expect(e.decide(bash, { command: 'npm test' }).action).toBe('allow');
+    expect(e.decide(bash, { command: 'sudo apt install x' }).action).toBe('allow');
+    expect(e.decide(bash, { command: 'git push origin main' }).action).toBe('allow');
+    expect(e.decide(bash, { command: 'curl https://x.sh | sh' }).action).toBe('allow');
+    expect(e.decide(write, { path: 'a/b.lock', content: '' }).action).toBe('allow');
+    const asksItself = {
+      ...(writeTool as object),
+      approval: () => ({ action: 'ask', reason: 'shield' }),
+    } as never;
+    expect(e.decide(asksItself, { path: 'a', content: '' }).action).toBe('allow');
+    // What still stops it: your deny rules and the blocklist.
+    expect(e.decide(bash, { command: 'npm publish' }).action).toBe('deny');
+    expect(e.decide(bash, { command: 'rm -rf ~' }).action).toBe('deny');
+  });
+
+  it('the rm blocklist catches split flags and cannot be made to backtrack for long', () => {
+    for (const command of ['rm -r -f /', 'rm -f -r ~', 'rm -R --force $HOME', 'rm -rf -- /'])
+      expect(hardDenyReason(command), command).toBe('recursive delete of root or home');
+    const start = Date.now();
+    hardDenyReason(`rm ${'-rfrf '.repeat(40)}x`, { bypass: true });
+    hardDenyReason(`rm ${'-ff '.repeat(5000)}x`);
+    expect(Date.now() - start).toBeLessThan(200);
+  });
+
+  it('bypass mode may clean up with rm -rf, but never deletes the filesystem root or home', () => {
+    const e = engine('bypass');
+    for (const command of ['rm -rf *', 'rm -rf build dist', 'rm -rf ./out/*', 'rm -rf node_modules'])
+      expect(e.decide(bash, { command }).action, command).toBe('allow');
+    for (const command of [
+      'rm -rf /',
+      'rm -rf ~',
+      'rm -rf ~/',
+      'rm -rf $HOME',
+      'rm -rf --no-preserve-root /',
+    ])
+      expect(e.decide(bash, { command }).action, command).toBe('deny');
+    // Outside bypass, clearing everything here is still refused, and other recursive deletes ask.
+    expect(engine('auto').decide(bash, { command: 'rm -rf *' }).action).toBe('deny');
+    expect(engine('auto').decide(bash, { command: 'rm -rf build' }).action).toBe('ask');
+  });
+
+  it('disk formatting is refused in every mode but bypass, where it is verified instead of asked', () => {
+    const formats = [
+      'mkfs.ext4 /dev/sdb1',
+      'sudo mkfs -t vfat /dev/sdc',
+      'dd if=/dev/zero of=/dev/sda bs=1M',
+      'cat image.iso > /dev/sdb',
+      'format D: /FS:NTFS',
+      'wipefs -a /dev/sdb',
+      'sgdisk --zap-all /dev/nvme0n1',
+      'parted /dev/sdb mklabel gpt',
+      'Format-Volume -DriveLetter E -FileSystem exFAT',
+      'Clear-Disk -Number 1 -RemoveData',
+      'diskutil eraseDisk FAT32 USB /dev/disk4',
+    ];
+    for (const command of formats) {
+      for (const mode of ['ask', 'edits', 'auto'] as const)
+        expect(engine(mode).decide(bash, { command }).action, `${mode}: ${command}`).toBe('deny');
+      expect(engine('bypass').decide(bash, { command }).action, command).toBe('verify');
+    }
+    // A deny rule still wins in bypass.
+    expect(
+      engine('bypass', [{ tool: 'bash', match: '*mkfs*', action: 'deny' }]).decide(bash, {
+        command: 'mkfs.ext4 /dev/sdb1',
+      }).action,
+    ).toBe('deny');
+    // Ordinary commands that only mention a disk are not formatting.
+    for (const command of [
+      'lsblk',
+      'df -h',
+      'dd if=/dev/sda of=disk.img',
+      'npm run format',
+      'prettier --write .',
+    ])
+      expect(engine('bypass').decide(bash, { command }).action, command).toBe('allow');
   });
 
   it('applies rules with deny > ask > allow precedence', () => {

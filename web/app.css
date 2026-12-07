@@ -511,6 +511,9 @@ textarea::placeholder {
 .chip[data-mode='plan']::before {
   background: var(--accent-text);
 }
+.chip[data-mode='bypass']::before {
+  background: var(--red);
+}
 .meter {
   display: flex;
   align-items: center;
