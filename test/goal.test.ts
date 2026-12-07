@@ -1,8 +1,11 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { goalCommand, parseVerdict, type GoalState } from '../src/agent/goal.js';
+import { goalCommand, newGoal, parseVerdict, type GoalState } from '../src/agent/goal.js';
+
+const newGoalFor = (c: string) => newGoal(c, 0);
 import { Session } from '../src/agent/session.js';
+import { Learner } from '../src/learn/learner.js';
 import type { Provider, StreamEvent, StreamRequest } from '../src/llm/types.js';
 import { OpenAICompatProvider } from '../src/llm/openai.js';
 import { readTool } from '../src/tools/fs-tools.js';
@@ -292,6 +295,84 @@ describe('/goal: keep working until a check says the goal is met', () => {
     expect(Session.load(session.filePath!).goal?.status).toBe('paused');
     // The goal record is not a message: the conversation is unchanged by it.
     expect(reopened.messages().length).toBe(session.messages().length);
+  });
+
+  it('a gate added while the check runs is not skipped: the check starts over with it', async () => {
+    const gate = `node -e "process.exit(require('fs').existsSync('done.txt') ? 0 : 1)"`;
+    let release!: () => void;
+    const p = new GoalProvider(
+      [...worked(1), callTool('w1', 'write', { path: 'done.txt', content: 'ok' }), say('Created done.txt.')],
+      [
+        async () => {
+          await new Promise<void>((r) => (release = r));
+          return verdict('met', 'Looks done (without the new gate).');
+        },
+        verdict('met', 'The gate passed and done.txt exists.'),
+      ],
+    );
+    const { agent } = makeAgent(ws.dir, p);
+    agent.startGoal('done.txt exists');
+    while (!agent.checkingGoal) await new Promise((r) => setTimeout(r, 5));
+    agent.setGoalGates([gate]);
+    release();
+    await agent.settled();
+    expect(agent.goal?.status).toBe('met');
+    expect(agent.goal?.lastReason).toBe('The gate passed and done.txt exists.');
+    // The stale "met" was dropped; the gate failed, so the agent was sent back to create the file.
+    expect(lastText(p.work[2]!)).toContain('The quality gate');
+    expect(existsSync(join(ws.dir, 'done.txt'))).toBe(true);
+  });
+
+  it('Esc during the learning reflection after the last reply pauses the goal', async () => {
+    writeFileSync(join(ws.dir, 'a.txt'), 'hello');
+    const learner = new Learner(
+      { enabled: true, budget: 600, maxLessons: 30, skillAfterCalls: 8 },
+      join(ws.dir, '.data'),
+      'proj',
+      'qwen3.8-27b-q4',
+    );
+    let reflecting = false;
+    let release!: () => void;
+    const p = new GoalProvider(
+      [
+        callTool('t1', 'read', {}),
+        callTool('t2', 'read', { path: 'a.txt' }),
+        say('Done.'),
+        async () => {
+          reflecting = true;
+          await new Promise<void>((r) => (release = r));
+          return say('1. Pass the path.');
+        },
+      ],
+      [verdict('met', 'must not be asked')],
+    );
+    const { agent } = makeAgent(ws.dir, p, { learner });
+    agent.startGoal('a.txt is read');
+    while (!reflecting) await new Promise((r) => setTimeout(r, 5));
+    agent.abort();
+    release();
+    await agent.settled();
+    expect(agent.goal?.status).toBe('paused');
+    expect(agent.goal?.note).toContain('interrupted the turn');
+    expect(p.checks).toHaveLength(0);
+  });
+
+  it("switching sessions tells the UIs about the new session's goal", async () => {
+    const p = new GoalProvider([...worked(1)], [verdict('met', 'ok')]);
+    const { agent, events } = makeAgent(ws.dir, p);
+    agent.startGoal('something to do');
+    await agent.settled();
+    expect(agent.goal?.status).toBe('met');
+    agent.setSession(Session.create(ws.dir));
+    const last = events.filter((e) => e.type === 'goal').at(-1);
+    expect(last).toMatchObject({ type: 'goal', goal: undefined, checking: false });
+
+    const other = Session.create(ws.dir);
+    other.setGoal({ ...newGoalFor('from before'), status: 'paused' });
+    agent.setSession(other);
+    expect(events.filter((e) => e.type === 'goal').at(-1)).toMatchObject({
+      goal: { condition: 'from before', status: 'paused' },
+    });
   });
 
   it('a running turn gets a new goal steered in instead of a second run', async () => {
