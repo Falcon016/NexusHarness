@@ -122,6 +122,7 @@ export function makeAgent(
     session?: Session;
     config?: Record<string, unknown>;
     learner?: Learner;
+    settingsNote?: () => string | undefined;
   } = {},
 ) {
   const config = testConfig(opts.config ?? {});
@@ -140,6 +141,7 @@ export function makeAgent(
     system: () => 'test system prompt',
     retryDelaysMs: [0, 0],
     ...(opts.learner ? { learner: opts.learner } : {}),
+    ...(opts.settingsNote ? { settingsNote: opts.settingsNote } : {}),
   });
   const events: AgentEvent[] = [];
   agent.events.on('event', (e) => events.push(e));

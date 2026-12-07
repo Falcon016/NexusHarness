@@ -5,6 +5,7 @@ import { isLoopNote } from '../agent/loops.js';
 import type { BrowserEvent } from '../browser/service.js';
 import type { Message } from '../llm/types.js';
 import { GOAL_TAG, type GoalState } from '../agent/goal.js';
+import { SETTINGS_NOTE } from '../agent/prompt.js';
 import type { Swarm } from '../swarm/swarm.js';
 import type { ToolResult } from '../tools/types.js';
 import { oneLine } from '../util/text.js';
@@ -770,7 +771,8 @@ export function replayInto(store: UiStore, messages: Message[]): void {
         if (m.role === 'user') {
           // The goal's own messages are shown as the notices they were when they happened, in one line.
           if (b.text.startsWith(GOAL_TAG)) store.notice(oneLine(b.text).slice(0, 200), 'info');
-          else if (!b.text.startsWith(TODO_CHECK) && !isLoopNote(b.text)) store.user(b.text);
+          else if (!b.text.startsWith(TODO_CHECK) && !b.text.startsWith(SETTINGS_NOTE) && !isLoopNote(b.text))
+            store.user(b.text);
         } else store.push({ kind: 'assistant', text: b.text, agent: 'main' });
       } else if (b.type === 'tool_use') {
         calls.set(b.id, { name: b.name, description: JSON.stringify(b.input).slice(0, 80) });

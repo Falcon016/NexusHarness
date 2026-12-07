@@ -185,6 +185,11 @@ export interface AgentOptions {
   session: Session;
   approver: Approver;
   system: () => string;
+  /**
+   * Before each request: a note to add to the conversation when a setting the system prompt describes (approval
+   * mode, sandbox) changed. The prompt itself stays as it was, so a local server keeps its cache.
+   */
+  settingsNote?: () => string | undefined;
   services?: AgentServices;
   hooks?: AgentHooks;
   /** Learning from tool calls (main agent only; docs/learning.md). */
@@ -961,6 +966,8 @@ export class Agent {
       if (signal.aborted) return 'aborted';
       if (this.wantStronger) await this.escalate();
       this.drainSteering();
+      const note = this.o.settingsNote?.();
+      if (note) this.o.session.append({ role: 'user', content: [{ type: 'text', text: note }] }, this.id);
       // How this model's template treats a turn decides what the prompt holds (llm/wire.ts), so the context is
       // measured after it is known. Asked once per model; later calls are answered from memory.
       await this.o.model.provider
