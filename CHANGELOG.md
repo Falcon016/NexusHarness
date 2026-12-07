@@ -4,6 +4,9 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Bypass mode (`/mode bypass`, `--approval bypass`).** Never asks: escalations (`sudo`, `git push`,
+  `curl | sh`), `ask` rules and sentry shields run without approval. The hard blocklist and your `deny` rules still
+  stop a call, and the sandbox is unchanged. Not in the Shift+Tab cycle; Shift+Tab leaves it for `ask`. Shown in red.
 - **Goals (`/goal <condition>`).** The agent keeps working, turn after turn, until a check says the condition
   holds. After each turn the same model is asked, as a side request on the cached conversation with no reasoning,
   whether the goal is met; if not, its reason goes back as the next message. Optional quality gates

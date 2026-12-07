@@ -38,7 +38,7 @@ const COMMANDS = [
   { command: 'continue', description: 'Pick up the latest saved conversation' },
   { command: 'stop', description: 'Stop the current task' },
   { command: 'status', description: 'Model, approvals, context and folder' },
-  { command: 'mode', description: 'Approvals: ask, edits, auto or plan' },
+  { command: 'mode', description: 'Approvals: ask, edits, auto, plan or bypass' },
   { command: 'model', description: 'Show or switch the model' },
   { command: 'goal', description: 'Work until a condition holds: /goal <condition>, pause, resume, clear' },
   { command: 'compact', description: 'Summarise the older conversation now' },
@@ -342,7 +342,7 @@ class ChatSession {
         const parsed = approvalModeSchema.safeParse(arg.toLowerCase());
         if (!parsed.success)
           return void (await this.say(
-            `Approvals are <b>${rt.policy.mode}</b>. Use /mode ask, /mode edits, /mode auto or /mode plan.`,
+            `Approvals are <b>${rt.policy.mode}</b>. Use /mode ask, /mode edits, /mode auto, /mode plan or /mode bypass.`,
           ));
         rt.setApprovalMode(parsed.data);
         await this.say(`Approvals set to <b>${parsed.data}</b> for this chat.`);

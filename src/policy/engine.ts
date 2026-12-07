@@ -33,6 +33,9 @@ function wildcard(pattern: string, value: string): boolean {
  * Precedence (first hit wins): hard blocklist → deny rules → plan-mode read-only →
  * ask rules → escalations (sudo, push, curl|sh ...) → allow rules → session grants →
  * read-only shell commands → the mode's default.
+ *
+ * Bypass mode stops after the deny rules: everything else runs without asking,
+ * including what `auto` still asks about (ask rules, escalations, a sentry shield).
  */
 export class PolicyEngine {
   mode: ApprovalMode;
@@ -89,9 +92,11 @@ export class PolicyEngine {
       };
     }
 
-    // Some tools decide for themselves, whatever the mode or earlier answers (a sentry shield).
+    // Some tools decide for themselves, whatever the mode or earlier answers (a sentry shield asks). Not in bypass.
     const own = tool.approval?.(input as never);
-    if (own) return own;
+    if (own && this.mode !== 'bypass') return own;
+
+    if (this.mode === 'bypass') return { action: 'allow', reason: 'Bypass mode: no approvals' };
 
     const ask = matching.find((r) => r.action === 'ask');
     if (ask) return { action: 'ask', reason: `Rule ${ruleLabel(ask)} requires approval` };

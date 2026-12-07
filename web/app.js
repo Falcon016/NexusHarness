@@ -1457,6 +1457,11 @@ function wire() {
     'change',
     guard(async (e) => {
       await api(`/api/sessions/${S.id}/settings`, { method: 'POST', body: { mode: e.target.value } });
+      if (e.target.value === 'bypass')
+        toast(
+          'Bypass: nothing asks first, not even sudo or git push. Only the blocklist and deny rules stop a call.',
+          'error',
+        );
       refreshSessions(); // the session list shows the mode too; do not wait for the next poll
     }),
   );

@@ -108,12 +108,17 @@ export async function runWizard(ctx: WizardContext): Promise<number> {
       t.heading('Safety', '4 of 5');
       plan.approval = await ctx.prompt.select({
         message: 'How much should the agent ask before it acts?',
-        initial: ['ask', 'edits', 'auto', 'plan'].indexOf(config.approval.mode),
+        initial: Math.max(0, ['ask', 'edits', 'auto', 'plan', 'bypass'].indexOf(config.approval.mode)),
         choices: [
           { value: 'ask' as const, label: 'ask', hint: 'confirm file edits and commands (recommended)' },
           { value: 'edits' as const, label: 'edits', hint: 'edit files freely, confirm commands' },
           { value: 'auto' as const, label: 'auto', hint: 'no prompts; dangerous commands are still blocked' },
           { value: 'plan' as const, label: 'plan', hint: 'read-only: investigate and propose a plan' },
+          {
+            value: 'bypass' as const,
+            label: 'bypass',
+            hint: 'never asks, not even for sudo or git push; only the blocklist stops a call',
+          },
         ],
       });
       plan.sandbox = await chooseSandbox(ctx, config, hasContainer);

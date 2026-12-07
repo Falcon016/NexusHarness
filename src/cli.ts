@@ -43,7 +43,7 @@ Usage
 
 Options
   -m, --model <provider/model>     e.g. anthropic/claude-sonnet-5-5, ollama/qwen3:8b
-      --approval <mode>            ask | edits | auto | plan        (default: ask)
+      --approval <mode>            ask | edits | auto | plan | bypass (default: ask)
       --sandbox <level>            off | guard | container          (default: guard)
   -c, --continue                   Resume the latest session in this folder
   -r, --resume <id>                Resume a specific session

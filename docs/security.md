@@ -27,6 +27,17 @@ not sandbox the shell: a `bash` command can `curl` your data somewhere or read `
 and `edits` modes you see every such command first; in `auto` mode you do not. If you want auto-approval for
 untrusted work, use `--sandbox container`.
 
+## Bypass mode
+
+`bypass` asks for nothing. Escalations that `auto` still stops for (`sudo`, `git push`, `curl | sh`, `npm publish`),
+`ask` rules and a sentry shield's own request for approval all run at once. Two things still hold: the hard
+blocklist (`rm -rf /`, `rm -rf ~`, fork bombs, disk formatting) and your `deny` rules. The sandbox is unchanged:
+`guard` still confines the file tools, and `container` still holds commands in the container. Bypass is left out of
+the <kbd>Shift</kbd>+<kbd>Tab</kbd> cycle so it is never one keypress away; set it with `/mode bypass`,
+`--approval bypass` or `approval.mode`, and <kbd>Shift</kbd>+<kbd>Tab</kbd> leaves it for `ask`. With the
+sandbox `off` it runs anything the model writes with your full privileges: pair it with `container` for work you
+do not watch.
+
 ## Conversation integrity
 
 Compaction is always on, triggers at 80% of the context window, and holds the chat until a transactional summary is

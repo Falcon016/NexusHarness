@@ -51,7 +51,7 @@ let mock: Awaited<ReturnType<typeof startMockLlm>>;
 beforeAll(async () => (mock = await startMockLlm()));
 afterAll(() => mock.server.close());
 
-async function boot(mode: 'ask' | 'auto' = 'ask', size?: { columns: number; rows: number }) {
+async function boot(mode: 'ask' | 'auto' | 'bypass' = 'ask', size?: { columns: number; rows: number }) {
   const ws = tmpWorkspace();
   const home = join(ws.dir, '.home');
   mkdirSync(join(home, 'config'), { recursive: true });
@@ -496,6 +496,26 @@ describe('interactive UI', () => {
       await until(() => ui.runtime.sandbox.mode === 'off');
       await ui.type('/he');
       await until(() => ui.screen().includes('Show commands and shortcuts'));
+    } finally {
+      await ui.stop();
+    }
+  });
+
+  it('/mode bypass warns and shows in the footer; shift+tab never lands on it and leaves it for ask', async () => {
+    const ui = await boot('ask');
+    try {
+      await until(() => ui.screen().includes('NexusHarness'));
+      for (const want of ['edits', 'auto', 'plan', 'ask'] as const) {
+        ui.key('\u001b[Z');
+        await until(() => ui.runtime.policy.mode === want);
+      }
+      await ui.type('/mode bypass');
+      ui.key('\r');
+      await until(() => ui.runtime.policy.mode === 'bypass');
+      await until(() => ui.screen().includes('Bypass: nothing asks first'));
+      expect(ui.screen()).toContain('bypass');
+      ui.key('\u001b[Z');
+      await until(() => ui.runtime.policy.mode === 'ask');
     } finally {
       await ui.stop();
     }

@@ -149,7 +149,7 @@ quits. **Nothing is written until the last step**, and you can start over from t
    get a hint on how to start it, and can retry, change the address, or continue anyway.
 3. **Model**: the models your provider reports, with context sizes, or type a name. You can also decide later; the
    app shows a model picker.
-4. **Safety**: approval mode (`ask` / `edits` / `auto` / `plan`), sandbox level (`guard` / `container` / `off`;
+4. **Safety**: approval mode (`ask` / `edits` / `auto` / `plan` / `bypass`), sandbox level (`guard` / `container` / `off`;
    `container` is only offered when Docker or Podman is running) and whether the agent may drive a browser.
 
 Then it shows a summary and saves:
@@ -179,7 +179,7 @@ nexus setup --yes --provider vllm --base-url http://gpu-box:8000/v1 --model my-m
 | `--provider <id>`            | `anthropic`, `openai`, `ollama`, `lmstudio`, `llamacpp`, or a name of your own   |
 | `--base-url <url>`           | Server address; required for a name of your own, optional to move a built-in one |
 | `-m`, `--model <spec>`       | `provider/model`, or just the model together with `--provider`                   |
-| `--approval <mode>`          | `ask`, `edits`, `auto`, `plan`                                                   |
+| `--approval <mode>`          | `ask`, `edits`, `auto`, `plan`, `bypass`                                         |
 | `--sandbox <level>`          | `off`, `guard`, `container`                                                      |
 | `--browser` / `--no-browser` | Allow or forbid browser control                                                  |
 | `--key-stdin`                | Read the API key for `--provider` from stdin (keeps it out of the process list)  |

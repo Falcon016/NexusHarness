@@ -71,6 +71,11 @@ export const MODE_STYLE: Record<ApprovalMode, { label: string; color: ColorKey; 
   edits: { label: 'edits', color: 'teal', hint: 'auto-approves file edits' },
   auto: { label: 'auto', color: 'rose', hint: 'auto-approves within the sandbox' },
   plan: { label: 'plan', color: 'sky', hint: 'read-only planning' },
+  bypass: {
+    label: 'bypass',
+    color: 'red',
+    hint: 'never asks: only the blocklist and deny rules stop a call',
+  },
 };
 
 export const GLYPH = {

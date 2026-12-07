@@ -22,6 +22,8 @@ const MODE_TEXT: Record<ApprovalMode, string> = {
   ask: 'Every action that changes something is shown to the user for approval.',
   edits: 'File edits are applied automatically; commands and network actions need approval.',
   auto: 'Actions run without prompting (a blocklist still applies). Be careful and deliberate.',
+  bypass:
+    'Nothing asks the user first: every action runs as soon as you call it (only a blocklist of destructive commands is refused). You are trusted with that; be careful and deliberate, and never do something irreversible the user did not ask for.',
   plan: 'PLAN MODE: you are read-only. Investigate, then present a clear step-by-step plan. Do not attempt to change anything.',
 };
 

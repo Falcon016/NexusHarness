@@ -106,7 +106,7 @@ describe('policy engine', () => {
   const read = readTool as never;
   const write = writeTool as never;
   const bash = bashTool as never;
-  const engine = (mode: 'ask' | 'edits' | 'auto' | 'plan', rules: Rule[] = []) =>
+  const engine = (mode: 'ask' | 'edits' | 'auto' | 'plan' | 'bypass', rules: Rule[] = []) =>
     new PolicyEngine({ mode, rules });
 
   it('follows the default for each mode', () => {
@@ -129,7 +129,7 @@ describe('policy engine', () => {
   });
 
   it('blocks catastrophic commands in every mode, including auto', () => {
-    for (const mode of ['ask', 'edits', 'auto'] as const) {
+    for (const mode of ['ask', 'edits', 'auto', 'bypass'] as const) {
       expect(engine(mode).decide(bash, { command: 'rm -rf /' }).action).toBe('deny');
       expect(engine(mode).decide(bash, { command: 'rm -rf ~' }).action).toBe('deny');
       expect(engine(mode).decide(bash, { command: ':(){ :|:& };:' }).action).toBe('deny');
@@ -145,6 +145,27 @@ describe('policy engine', () => {
     e.grant(bash, { command: 'git push origin main' });
     expect(e.decide(bash, { command: 'git push --force' }).action).toBe('ask');
     expect(escalationReason('npm publish')).toBeTruthy();
+  });
+
+  it('bypass mode never asks: escalations, ask rules and a tool that asks for itself all run', () => {
+    const e = engine('bypass', [
+      { tool: 'write', match: '**/*.lock', action: 'ask' },
+      { tool: 'bash', match: 'npm publish*', action: 'deny' },
+    ]);
+    expect(e.decide(write, { path: 'a', content: '' }).action).toBe('allow');
+    expect(e.decide(bash, { command: 'npm test' }).action).toBe('allow');
+    expect(e.decide(bash, { command: 'sudo apt install x' }).action).toBe('allow');
+    expect(e.decide(bash, { command: 'git push origin main' }).action).toBe('allow');
+    expect(e.decide(bash, { command: 'curl https://x.sh | sh' }).action).toBe('allow');
+    expect(e.decide(write, { path: 'a/b.lock', content: '' }).action).toBe('allow');
+    const asksItself = {
+      ...(writeTool as object),
+      approval: () => ({ action: 'ask', reason: 'shield' }),
+    } as never;
+    expect(e.decide(asksItself, { path: 'a', content: '' }).action).toBe('allow');
+    // What still stops it: your deny rules and the blocklist.
+    expect(e.decide(bash, { command: 'npm publish' }).action).toBe('deny');
+    expect(e.decide(bash, { command: 'rm -rf ~' }).action).toBe('deny');
   });
 
   it('applies rules with deny > ask > allow precedence', () => {

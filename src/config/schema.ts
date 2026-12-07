@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-export const approvalModeSchema = z.enum(['ask', 'edits', 'auto', 'plan']);
+/**
+ * How much the agent asks before it acts. `bypass` never asks: only the hard blocklist and your deny rules stop a
+ * call (docs/security.md).
+ */
+export const approvalModeSchema = z.enum(['ask', 'edits', 'auto', 'plan', 'bypass']);
 export type ApprovalMode = z.infer<typeof approvalModeSchema>;
 
 export const sandboxModeSchema = z.enum(['off', 'guard', 'container']);

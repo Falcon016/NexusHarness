@@ -3,7 +3,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { ApprovalRequest, ApprovalResponse } from '../agent/agent.js';
 import { Session, sessionDir } from '../agent/session.js';
-import type { ApprovalMode, SandboxMode } from '../config/schema.js';
+import { approvalModeSchema, type ApprovalMode, type SandboxMode } from '../config/schema.js';
 import { appPaths, projectKey } from '../paths.js';
 import { Runtime } from '../runtime.js';
 import { isInside } from '../sandbox/guard.js';
@@ -390,7 +390,7 @@ export class WebSession {
       rt.setReasoningEffort(e === 'default' ? undefined : (e as ReasoningEffort));
     }
     if (body.mode !== undefined) {
-      if (!['ask', 'edits', 'auto', 'plan'].includes(String(body.mode)))
+      if (!approvalModeSchema.options.includes(String(body.mode) as ApprovalMode))
         throw new HttpError(400, 'Invalid mode');
       rt.setApprovalMode(body.mode as ApprovalMode);
     }
