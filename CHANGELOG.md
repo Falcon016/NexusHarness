@@ -8,8 +8,11 @@ First release of the ground-up rewrite (replaces the earlier turtlebot harness).
   every request, reading the instruction files and the date again, so an edit (or midnight UTC) changed the start
   of the prompt and the server's cache was lost. Both are now held for the conversation and read again for a new
   one, after a compaction, or with the new `/reload` command.
-- **A long instruction file is no longer cut off silently.** Only the first 20,000 characters are used, as before;
-  now the prompt says where it was cut and startup warns you.
+- **Changing the approval mode or sandbox no longer makes the server re-read the conversation.** The system prompt
+  keeps stating what it said at the start of the conversation; the agent is told of a change in a short
+  `[Settings changed]` note before its next request (cycling through modes and back tells it nothing).
+- **Instruction files are no longer cut off.** `AGENTS.md` and the others used to be cut at 20,000 characters
+  without a word; they are now included whole.
 - **Bypass mode (`/mode bypass`, `--approval bypass`, Shift+Tab).** Never asks: escalations (`sudo`, `git push`,
   `curl | sh`), `ask` rules and sentry shields run without approval, and recursive deletes run (`rm -rf *` included)
   so the agent can clean up. Disk formatting, blocked in every other mode, runs only when you asked for it or a check

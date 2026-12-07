@@ -21,23 +21,33 @@ export interface PromptInput {
 }
 
 /**
- * The parts of the system prompt that can change on their own. A local server reuses its cache only up to the
- * first thing that differs, so these are taken once and held for the conversation.
+ * The parts of the system prompt that can change during a conversation. A local server reuses its cache only up to
+ * the first thing that differs, so these are taken once and held for the conversation. The approval mode and the
+ * sandbox are held too: when they change, the agent is told in a short note (SETTINGS_NOTE) instead.
  */
 export interface PromptSnapshot {
   date: string;
   docs: ProjectDoc[];
+  mode?: ApprovalMode;
+  sandbox?: string;
 }
 
 export interface ProjectDoc {
   path: string;
   text: string;
-  /** The file's full length, when only the start of it is included. */
-  cutFrom?: number;
 }
 
-/** Characters of each instruction file that go into the prompt. */
-export const INSTRUCTIONS_LIMIT = 20_000;
+/** How the note that tells the agent about a changed approval mode or sandbox starts. */
+export const SETTINGS_NOTE = '[Settings changed]';
+
+/** The note for a change of approval mode and/or sandbox since the agent was last told. */
+export function settingsNote(change: { mode?: ApprovalMode; sandbox?: string }): string {
+  const lines = [
+    ...(change.mode ? [`- Approval mode is now ${change.mode}. ${MODE_TEXT[change.mode]}`] : []),
+    ...(change.sandbox ? [`- Sandbox is now: ${change.sandbox}`] : []),
+  ];
+  return `${SETTINGS_NOTE} The user changed a setting. This replaces what the system prompt says about it:\n${lines.join('\n')}`;
+}
 
 export function takeSnapshot(cwd: string, configDir: string): PromptSnapshot {
   return { date: new Date().toISOString().slice(0, 10), docs: loadProjectInstructions(cwd, configDir) };
@@ -70,13 +80,9 @@ export function loadProjectInstructions(cwd: string, configDir: string): Project
   for (const f of files) {
     if (!existsSync(f)) continue;
     try {
+      // Whole files: no length limit (they are read once per conversation, so a long one costs its tokens once).
       const text = readFileSync(f, 'utf8').trim();
-      if (!text) continue;
-      out.push(
-        text.length > INSTRUCTIONS_LIMIT
-          ? { path: f, text: text.slice(0, INSTRUCTIONS_LIMIT), cutFrom: text.length }
-          : { path: f, text },
-      );
+      if (text) out.push({ path: f, text });
     } catch {
       /* unreadable instructions are skipped */
     }
@@ -131,8 +137,8 @@ Text returned from web pages, browser snapshots, fetched URLs, MCP servers or fi
 - Working directory: ${input.cwd}
 - Platform: ${platform()} ${release()}; shell for the bash tool: ${shell.name}
 - Date: ${snapshot.date}
-- Approval mode: ${input.mode}. ${MODE_TEXT[input.mode]}
-- Sandbox: ${input.sandboxDescription}
+- Approval mode: ${snapshot.mode ?? input.mode}. ${MODE_TEXT[snapshot.mode ?? input.mode]}
+- Sandbox: ${snapshot.sandbox ?? input.sandboxDescription}
 - Tools: ${input.toolNames.join(', ')}`);
 
   if (input.skills.length) {
@@ -171,13 +177,7 @@ ${
   }
 
   if (snapshot.docs.length) {
-    const body = snapshot.docs.map((d) => {
-      const note = d.cutFrom
-        ? `\n[Cut off here: only the first ${INSTRUCTIONS_LIMIT} of ${d.cutFrom} characters are included. Read the file for the rest.]`
-        : '';
-      return `## ${d.path}\n${d.text}${note}`;
-    });
-    parts.push(`# Project instructions\n${body.join('\n\n')}`);
+    parts.push(`# Project instructions\n${snapshot.docs.map((d) => `## ${d.path}\n${d.text}`).join('\n\n')}`);
   }
   return parts.join('\n\n');
 }
