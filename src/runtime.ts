@@ -3,7 +3,13 @@ import { dirname, join, resolve } from 'node:path';
 import { hostname } from 'node:os';
 import { Agent, type AgentHooks } from './agent/agent.js';
 import { Broker } from './agent/broker.js';
-import { buildSystemPrompt } from './agent/prompt.js';
+import {
+  buildSystemPrompt,
+  INSTRUCTIONS_LIMIT,
+  loadProjectInstructions,
+  takeSnapshot,
+  type PromptSnapshot,
+} from './agent/prompt.js';
 import type { HistorySource } from './agent/history.js';
 import { Session, sessionDir } from './agent/session.js';
 import { sessionsTool } from './tools/sessions.js';
@@ -297,6 +303,13 @@ export class Runtime {
       (f) => (f.startsWith(paths.config) || trusted) && existsSync(f),
     );
     const systemOverride = systemFile ? readFileSync(systemFile, 'utf8') : undefined;
+    if (!systemOverride)
+      for (const d of loadProjectInstructions(opts.cwd, paths.config))
+        if (d.cutFrom)
+          warnings.push(
+            `${d.path} is ${d.cutFrom.toLocaleString('en-US')} characters: only the first ` +
+              `${INSTRUCTIONS_LIMIT.toLocaleString('en-US')} go into the prompt. Shorten it or move detail into other files.`,
+          );
 
     const dir = sessionDir(paths.data, projectKey(opts.cwd));
     const session = resolveSession(opts, dir);
@@ -566,6 +579,25 @@ export class Runtime {
     return path;
   }
 
+  private snapshots = new Map<string, { key: string; snapshot: PromptSnapshot }>();
+
+  /** Instruction files and date, read again only for a new conversation or after a compaction. */
+  private promptSnapshot(agentId: string): PromptSnapshot {
+    const session = agentId === 'main' ? this.agent.session : this.swarm?.agent(agentId)?.session;
+    const key = `${session?.id}:${session?.compactionId}`;
+    let held = this.snapshots.get(agentId);
+    if (held?.key !== key) {
+      held = { key, snapshot: takeSnapshot(this.cwd, this.loaded.paths.config) };
+      this.snapshots.set(agentId, held);
+    }
+    return held.snapshot;
+  }
+
+  /** Read the instruction files and date again at the next request (/reload). */
+  reloadInstructions(): void {
+    this.snapshots.clear();
+  }
+
   systemPrompt(agentId: string): string {
     const swarmInfo = agentId !== 'main' && this.swarm ? this.swarmPromptFor(agentId) : undefined;
     const registry = agentId === 'main' ? this.tools : this.swarmToolsFor(agentId);
@@ -579,6 +611,7 @@ export class Runtime {
           toolNames: registry.all().map((t) => t.name),
           skills: this.promptSkills(),
           ...(swarmInfo ? { swarm: swarmInfo } : {}),
+          snapshot: this.promptSnapshot(agentId),
         },
         this.systemOverride,
       ) +

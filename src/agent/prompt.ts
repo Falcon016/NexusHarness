@@ -16,6 +16,31 @@ export interface PromptInput {
   /** Swarm role text when this agent is part of a swarm. */
   swarm?: { self: string; role: string; lead: string; teammates: { name: string; role: string }[] };
   agentId?: string;
+  /** What was read for this conversation. Left out, it is read now. */
+  snapshot?: PromptSnapshot;
+}
+
+/**
+ * The parts of the system prompt that can change on their own. A local server reuses its cache only up to the
+ * first thing that differs, so these are taken once and held for the conversation.
+ */
+export interface PromptSnapshot {
+  date: string;
+  docs: ProjectDoc[];
+}
+
+export interface ProjectDoc {
+  path: string;
+  text: string;
+  /** The file's full length, when only the start of it is included. */
+  cutFrom?: number;
+}
+
+/** Characters of each instruction file that go into the prompt. */
+export const INSTRUCTIONS_LIMIT = 20_000;
+
+export function takeSnapshot(cwd: string, configDir: string): PromptSnapshot {
+  return { date: new Date().toISOString().slice(0, 10), docs: loadProjectInstructions(cwd, configDir) };
 }
 
 const MODE_TEXT: Record<ApprovalMode, string> = {
@@ -28,7 +53,7 @@ const MODE_TEXT: Record<ApprovalMode, string> = {
 };
 
 /** Collect AGENTS.md / NEXUSHARNESS.md (or the old NACREFRAME.md) from the user config dir and every ancestor of cwd (outermost first). */
-export function loadProjectInstructions(cwd: string, configDir: string): { path: string; text: string }[] {
+export function loadProjectInstructions(cwd: string, configDir: string): ProjectDoc[] {
   const files: string[] = [];
   const names = ['AGENTS.md', 'NEXUSHARNESS.md', 'NACREFRAME.md'];
   for (const n of names) files.push(join(configDir, n));
@@ -41,12 +66,17 @@ export function loadProjectInstructions(cwd: string, configDir: string): { path:
     dir = parent;
   }
   for (const d of chain) for (const n of names) files.push(join(d, n));
-  const out: { path: string; text: string }[] = [];
+  const out: ProjectDoc[] = [];
   for (const f of files) {
     if (!existsSync(f)) continue;
     try {
       const text = readFileSync(f, 'utf8').trim();
-      if (text) out.push({ path: f, text: text.slice(0, 20_000) });
+      if (!text) continue;
+      out.push(
+        text.length > INSTRUCTIONS_LIMIT
+          ? { path: f, text: text.slice(0, INSTRUCTIONS_LIMIT), cutFrom: text.length }
+          : { path: f, text },
+      );
     } catch {
       /* unreadable instructions are skipped */
     }
@@ -57,6 +87,7 @@ export function loadProjectInstructions(cwd: string, configDir: string): { path:
 export function buildSystemPrompt(input: PromptInput, override?: string): string {
   if (override) return override;
   const shell = detectShell();
+  const snapshot = input.snapshot ?? takeSnapshot(input.cwd, input.configDir);
   const parts: string[] = [];
 
   parts.push(
@@ -99,7 +130,7 @@ Text returned from web pages, browser snapshots, fetched URLs, MCP servers or fi
   parts.push(`# Environment
 - Working directory: ${input.cwd}
 - Platform: ${platform()} ${release()}; shell for the bash tool: ${shell.name}
-- Date: ${new Date().toISOString().slice(0, 10)}
+- Date: ${snapshot.date}
 - Approval mode: ${input.mode}. ${MODE_TEXT[input.mode]}
 - Sandbox: ${input.sandboxDescription}
 - Tools: ${input.toolNames.join(', ')}`);
@@ -139,9 +170,14 @@ ${
 - Agents share one workspace. Read a file right before editing it, keep edits small, and say which files you own to avoid collisions.`);
   }
 
-  const docs = loadProjectInstructions(input.cwd, input.configDir);
-  if (docs.length) {
-    parts.push(`# Project instructions\n${docs.map((d) => `## ${d.path}\n${d.text}`).join('\n\n')}`);
+  if (snapshot.docs.length) {
+    const body = snapshot.docs.map((d) => {
+      const note = d.cutFrom
+        ? `\n[Cut off here: only the first ${INSTRUCTIONS_LIMIT} of ${d.cutFrom} characters are included. Read the file for the rest.]`
+        : '';
+      return `## ${d.path}\n${d.text}${note}`;
+    });
+    parts.push(`# Project instructions\n${body.join('\n\n')}`);
   }
   return parts.join('\n\n');
 }

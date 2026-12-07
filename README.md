@@ -171,6 +171,7 @@ not report one, 32,768 tokens is assumed and you are told; set `"contextWindows"
 | `/update`                                                       | Update NexusHarness (also `nexus update` in a shell)                |
 | `/goal [<condition>\|pause\|resume\|clear\|gate add <cmd>]`     | Keep working until a condition holds ([goal.md](docs/goal.md))      |
 | `/compact [focus]`                                              | Summarise older context now (it also happens by itself)             |
+| `/reload`                                                       | Read `AGENTS.md` and other instruction files again                  |
 | `/skills` · `/tools` · `/mcp`                                   | Inspect what is loaded                                              |
 | `/export [file]`                                                | Save the conversation as Markdown                                   |
 | `/trust`                                                        | Trust this project's `.nexusharness` config                         |

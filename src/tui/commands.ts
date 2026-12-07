@@ -1127,6 +1127,16 @@ export const BUILTINS: BuiltinCommand[] = [
     },
   },
   {
+    name: 'reload',
+    description: 'Read AGENTS.md and other instruction files again',
+    run(_a, { runtime, store }) {
+      runtime.reloadInstructions();
+      store.notice(
+        'Instructions will be read again at the next request. If they changed, the server re-reads the conversation.',
+      );
+    },
+  },
+  {
     name: 'clear',
     description: 'Start a fresh conversation',
     run(_a, { runtime, store }) {

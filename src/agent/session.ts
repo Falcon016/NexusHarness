@@ -230,6 +230,12 @@ export class Session {
     });
   }
 
+  /** The latest compaction on the current branch, if there has been one. */
+  get compactionId(): string | undefined {
+    for (const e of this.ancestors()) if (e.type === 'compaction') return e.id;
+    return undefined;
+  }
+
   /** Move the leaf to an earlier entry; the next append starts a new branch from there. */
   branchTo(entryId: string | null): void {
     if (entryId !== null && !this.entries.has(entryId)) throw new Error(`No such entry ${entryId}`);
