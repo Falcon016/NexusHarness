@@ -160,10 +160,10 @@ export function isReadOnlyCommand(command: string): boolean {
  */
 const HARD_DENY: [RegExp, string, { bypass?: boolean }?][] = [
   [
-    /\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(--no-preserve-root\s+)?(\/|~|\$HOME|\$\{HOME\})\/?(\s|$)/,
+    /\brm\s+(-(?:[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*|[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*)\s+)+(--no-preserve-root\s+)?(\/|~|\$HOME|\$\{HOME\})\/?(\s|$)/,
     'recursive delete of root or home',
   ],
-  [/\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+\*(\s|$)/, 'recursive delete of everything here', { bypass: true }],
+  [/\brm\s+(-(?:[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*|[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*)\s+)+\*(\s|$)/, 'recursive delete of everything here', { bypass: true }],
   [/:\(\)\s*\{\s*:\|:&\s*\};:/, 'fork bomb'],
   [/\bRemove-Item\b[^|;]*-Recurse[^|;]*\s+[a-zA-Z]:\\\s*$/i, 'recursive delete of a drive root'],
   [/\bdel\s+\/[fsq]+\s+[a-zA-Z]:\\/i, 'recursive delete of a drive root'],
