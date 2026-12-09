@@ -17,6 +17,7 @@ import { formatNodes } from '../mesh/mesh.js';
 import { stepBudget } from '../agent/thinking.js';
 import { formatFindings } from '../sentry/tools.js';
 import { GOAL_USAGE, goalCommand } from '../agent/goal.js';
+import { computerCommand } from '../computer/command.js';
 import { REASONING_EFFORTS, type ReasoningEffort } from '../llm/types.js';
 import {
   builtinUrl,
@@ -1360,6 +1361,15 @@ export const BUILTINS: BuiltinCommand[] = [
           ? `Browser open at ${b.currentUrl ?? 'about:blank'} · ${b.using ?? 'browser'} · controlled by ${b.controlledBy}`
           : 'Browser not open yet; it launches on first use (with no browser installed, a headless one is downloaded once; or run /browser install).',
       );
+    },
+  },
+  {
+    name: 'computer',
+    usage: 'computer [status|on|off]',
+    description: 'Let the agent see the screen and use the mouse and keyboard',
+    async run(args, { runtime, store }) {
+      const r = await computerCommand(runtime, args);
+      store.notice(r.text, r.level);
     },
   },
   {

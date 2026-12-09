@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { BrowserService } from '../browser/service.js';
+import type { ComputerService } from '../computer/service.js';
 import type { Config } from '../config/schema.js';
 import type { ImageData } from '../llm/types.js';
 import type { Sandbox } from '../sandbox/types.js';
@@ -8,7 +9,8 @@ import type { HistorySource } from '../agent/history.js';
 import type { MeshService } from '../mesh/tasks.js';
 
 /** What a tool can do to the world. Drives approval policy. */
-export type ToolRisk = 'read' | 'edit' | 'exec' | 'network' | 'browser' | 'agent';
+/** `computer`: the mouse and keyboard on the real desktop (computer use). */
+export type ToolRisk = 'read' | 'edit' | 'exec' | 'network' | 'browser' | 'computer' | 'agent';
 
 export interface ToolResult {
   /** Text returned to the model. */
@@ -49,6 +51,8 @@ export interface ToolContext {
   ask?: (q: Question) => Promise<string>;
   setTodos?: (todos: TodoItem[]) => void;
   browser?: BrowserService;
+  /** Computer use (the desktop), while it is on. */
+  computer?: ComputerService;
   swarm?: SwarmMember;
   skills?: SkillAccess;
   /** Saved conversations, for the `sessions` tool. */

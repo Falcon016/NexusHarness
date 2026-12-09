@@ -67,6 +67,10 @@ It has **no default model**: you pick one, and the harness reads that model's re
   one-line lesson. The lesson comes back the next time that failure happens, or up front in later sessions within a
   small token budget. Long tasks that went well can be saved as skills. The harness keeps only the lessons that
   actually help. No training; on by default (`/lessons off` turns it off). [Details](docs/learning.md).
+- **Computer use (`/computer on`).** The agent sees the screen and works the mouse and keyboard of your real
+  desktop (Linux X11, Windows, WSL, macOS), for what no command or browser tool can reach. Every action follows
+  the approval mode; push the pointer into the top-left corner to stop it. Off by default.
+  [Details](docs/computer-use.md).
 - **Goals (`/goal`).** Give the agent a condition (`/goal the tests pass and the build succeeds`) and it keeps
   working, turn after turn, until a check says it holds; each time it is not, the reason goes back to the agent.
   Shell commands can be set as gates that must pass first. No turn limit; a model that stops using tools is nudged
@@ -154,27 +158,28 @@ takes an API key, and checks it before saving. Or set it in your config, e.g. a 
 Context windows are detected from the server (llama.cpp router/`/props`, LM Studio, Ollama `/api/ps`). If a server does
 not report one, 32,768 tokens is assumed and you are told; set `"contextWindows": { "<provider>/<model>": 100000 }`.
 
-| Command                                                         | What it does                                                        |
-| --------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `/model [provider/model]`                                       | Pick a model (lists what your providers offer); saved for next time |
-| `/login [provider]` · `/logout [provider]`                      | Swap a server address or add one; save or remove an API key         |
-| `/mode [ask\|edits\|auto\|plan\|bypass]`                        | Approval mode                                                       |
-| `/sandbox [off\|guard\|container]`                              | Sandbox level                                                       |
-| `/swarm duo\|trio\|quad\|custom`                                | Start a team (2, 3 or 4 agents, or one you put together)            |
-| `/nodes`                                                        | The machines on the mesh: up or down, GPUs, models, how busy        |
-| `/swarm limit [n\|off]`                                         | How long a team may work before checking in (saved to your config)  |
-| `/swarm config\|resume\|stop\|panes`                            | Your saved team; resume or stop a team; toggle split panes          |
-| `/browser [status\|on\|off\|takeover\|release\|close\|install]` | Live browser control; `on`/`off` add or remove the browser tools    |
-| `/tree` · `/resume [id]` · `/clear`                             | Branch from an earlier message · resume · start fresh               |
-| `/flush [all\|<days>] [everywhere]`                             | Delete old saved conversations and swarms (asks first)              |
-| `/thinking [on\|off]` (ctrl+t)                                  | Show or hide each agent's reasoning                                 |
-| `/update`                                                       | Update NexusHarness (also `nexus update` in a shell)                |
-| `/goal [<condition>\|pause\|resume\|clear\|gate add <cmd>]`     | Keep working until a condition holds ([goal.md](docs/goal.md))      |
-| `/compact [focus]`                                              | Summarise older context now (it also happens by itself)             |
-| `/reload`                                                       | Read `AGENTS.md` and other instruction files again                  |
-| `/skills` · `/tools` · `/mcp`                                   | Inspect what is loaded                                              |
-| `/export [file]`                                                | Save the conversation as Markdown                                   |
-| `/trust`                                                        | Trust this project's `.nexusharness` config                         |
+| Command                                                         | What it does                                                                                          |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `/model [provider/model]`                                       | Pick a model (lists what your providers offer); saved for next time                                   |
+| `/login [provider]` · `/logout [provider]`                      | Swap a server address or add one; save or remove an API key                                           |
+| `/mode [ask\|edits\|auto\|plan\|bypass]`                        | Approval mode                                                                                         |
+| `/sandbox [off\|guard\|container]`                              | Sandbox level                                                                                         |
+| `/swarm duo\|trio\|quad\|custom`                                | Start a team (2, 3 or 4 agents, or one you put together)                                              |
+| `/nodes`                                                        | The machines on the mesh: up or down, GPUs, models, how busy                                          |
+| `/swarm limit [n\|off]`                                         | How long a team may work before checking in (saved to your config)                                    |
+| `/swarm config\|resume\|stop\|panes`                            | Your saved team; resume or stop a team; toggle split panes                                            |
+| `/computer [status\|on\|off]`                                   | Let the agent see the screen and use the mouse and keyboard ([computer-use.md](docs/computer-use.md)) |
+| `/browser [status\|on\|off\|takeover\|release\|close\|install]` | Live browser control; `on`/`off` add or remove the browser tools                                      |
+| `/tree` · `/resume [id]` · `/clear`                             | Branch from an earlier message · resume · start fresh                                                 |
+| `/flush [all\|<days>] [everywhere]`                             | Delete old saved conversations and swarms (asks first)                                                |
+| `/thinking [on\|off]` (ctrl+t)                                  | Show or hide each agent's reasoning                                                                   |
+| `/update`                                                       | Update NexusHarness (also `nexus update` in a shell)                                                  |
+| `/goal [<condition>\|pause\|resume\|clear\|gate add <cmd>]`     | Keep working until a condition holds ([goal.md](docs/goal.md))                                        |
+| `/compact [focus]`                                              | Summarise older context now (it also happens by itself)                                               |
+| `/reload`                                                       | Read `AGENTS.md` and other instruction files again                                                    |
+| `/skills` · `/tools` · `/mcp`                                   | Inspect what is loaded                                                                                |
+| `/export [file]`                                                | Save the conversation as Markdown                                                                     |
+| `/trust`                                                        | Trust this project's `.nexusharness` config                                                           |
 
 ### Web dashboard
 
