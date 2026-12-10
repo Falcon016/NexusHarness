@@ -6,6 +6,8 @@
  * "the model thinks so".
  */
 
+import type { Baseline } from '../verify/evidence.js';
+
 export type GoalStatus = 'active' | 'paused' | 'met' | 'impossible';
 
 export interface GoalState {
@@ -29,6 +31,12 @@ export interface GoalState {
   note?: string;
   /** Shell commands that must exit 0 before the goal can count as met. */
   gates: string[];
+  /** The working tree when the goal was set, for the final check's diff (see src/verify/evidence.ts). */
+  base?: Baseline;
+  /** Fresh sessions the final check started for this goal (since it was set or resumed). */
+  handoffs?: number;
+  /** The change the final check last found unfinished: the same change again means no progress. */
+  checkedHash?: string;
 }
 
 export type Verdict = { verdict: 'met' | 'not_met' | 'impossible'; reason: string };
@@ -52,8 +60,14 @@ export const IDLE_NUDGE_AFTER = 5;
 /** Words that clear the goal, as `/goal <word>`. */
 export const CLEAR_WORDS = new Set(['clear', 'stop', 'off', 'cancel', 'reset', 'none']);
 
-export function newGoal(condition: string, maxTurns: number, gates: string[] = []): GoalState {
+export function newGoal(
+  condition: string,
+  maxTurns: number,
+  gates: string[] = [],
+  base?: Baseline,
+): GoalState {
   return {
+    ...(base ? { base } : {}),
     condition: condition.trim(),
     status: 'active',
     setAt: Date.now(),

@@ -22,13 +22,62 @@ model can take as many turns as it needs.
    so it only counts evidence it can see there: command output, file contents. "I fixed it" without the test run
    that shows it is not met. An answer it cannot read counts as not met.
 4. **Not met**: the reason goes back to the agent as the next message (`[Goal] Not met yet: …`) and a new turn
-   starts. **Met**: the goal is done; it says why. **Impossible**: the goal stops, with the reason (something this
-   environment does not have, not "it is hard").
+   starts. **Met**: the **final check** (below) looks at the work once more; if it agrees, the goal is done and it
+   says why. **Impossible**: the goal stops, with the reason (something this environment does not have, not "it is
+   hard").
 
 The check is not saved to the conversation, uses no tools and no reasoning, and asks on the same conversation, so
 a local server reuses its cache. On templates like Qwen 3.5's, any new user message makes the server read the
 turn before it again; the check does that once, and the turn it starts reads on from there. A goal turn costs no
 more reading than typing "continue" yourself would.
+
+## The final check
+
+The check in step 3 sees the whole conversation, so it can be talked into "done" by the agent's own account of
+the work. When it says the goal is met, the same running model is asked once more, **in a session of its own**:
+
+- its own short system prompt, a single message, no tools, reasoning off;
+- no conversation and none of the agent's reasoning: only the goal, the agent's last reply (its text), the
+  **change since the goal was set**, and the quality gates' output.
+
+The change is the diff against a snapshot of the working tree taken when the goal was set (`git stash create`,
+which leaves your files, index and stash list alone), plus files that are new since then. Changes you had before
+the goal are not part of it. Outside git, it is the files the agent wrote.
+
+It answers in JSON: `done`, what is `missing` (a part the summary claims but the diff does not show counts as
+missing, as does a stub or a TODO) and what is `unrequested` (deleted tests, disabled checks, unrelated edits).
+
+- **Done**: the goal is met ("Checked in a separate session against the changes").
+- **Not done**: a **fresh session** starts and picks the goal up. Its first message is a handoff: the goal, what
+  the earlier session said it did, the files changed so far and what is still to do. It does not mention a check;
+  it reads like a colleague handing the work over. The goal carries on in the new session (its own check after
+  every turn, then the final check again). The terminal keeps showing the earlier conversation above it.
+
+It stays out of loops:
+
+| Stops when                                           | What happens                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------- |
+| `goal.handoffs` fresh sessions (2) were not enough   | The goal pauses and lists what is still missing             |
+| A fresh session left the files exactly as they were  | The goal pauses: another session would judge the same work  |
+| The check gives no readable answer (after one retry) | The goal pauses; an unreadable answer is never "unfinished" |
+| Nothing changed and no gate ran                      | The check is skipped (nothing to judge): the goal is met    |
+
+So finished work takes about `1 + false-fail rate` sessions, and never more than `1 + goal.handoffs`.
+`/goal resume` after a pause allows `goal.handoffs` more. To measure the false-fail rate on your model:
+
+```
+npx tsx scripts/bench-verify.ts                 # the model in your config
+npx tsx scripts/bench-verify.ts llamacpp/qwen3.8-27b --runs 5 --json qwen.json
+```
+
+It runs labelled cases (`scripts/verify-cases/cases.json`: finished and unfinished work) through the same check
+and prints the false-fail rate, the catch rate, how often answers change between runs, and the time per check. Add
+your own cases with `--cases`; real tasks from your projects are the best test.
+
+On a llama.cpp server with one slot, the check's separate prompt takes the slot's cache, so if the goal is met and
+you carry on in the same conversation, the server reads it once more (with `--cache-ram`, recent llama.cpp keeps
+the old prompt in RAM and restores it). When the work goes to a fresh session, nothing is lost: that session
+starts from scratch anyway. Turn the final check off with `goal.finalCheck: false`.
 
 ## It pauses rather than runs away
 
@@ -93,3 +142,6 @@ Pair a condition with a gate when there is a command that proves it.
 | --------------------- | ------- | ----------------------------------------------------------------- |
 | `goal.maxTurns`       | `0`     | Turns a goal may start on its own before it pauses; `0`: no limit |
 | `goal.gateTimeoutSec` | `300`   | How long one quality gate may run                                 |
+| `goal.finalCheck`     | `true`  | Check the work in a separate session when the goal looks met      |
+| `goal.handoffs`       | `2`     | Fresh sessions the final check may start before the goal pauses   |
+| `goal.diffChars`      | `14000` | How much of the diff the final check reads                        |

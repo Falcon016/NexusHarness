@@ -1,6 +1,8 @@
 import type { ReasoningReplay } from '../llm/wire.js';
 import type { Config } from '../config/schema.js';
 import { assemble } from '../llm/assemble.js';
+import { finalCheck, handoff, workLeft } from '../verify/check.js';
+import { changeSince, cut, storable, takeBaselineSync, type Baseline } from '../verify/evidence.js';
 import type { ResolvedModel } from '../llm/registry.js';
 import {
   REASONING_EFFORTS,
@@ -196,6 +198,8 @@ export interface AgentOptions {
   learner?: Learner;
   /** Delays between compaction retries (tests shorten these). */
   retryDelaysMs?: number[];
+  /** Start a fresh session (the main agent's: the runtime's /new). A goal's final check hands unfinished work to one. */
+  freshSession?: () => void;
 }
 
 const OVERFLOW =
@@ -378,6 +382,10 @@ export class Agent {
   private turnSeq = 0;
   /** The goal check in flight, if any (aborted by Esc or by a new turn). */
   private judging: AbortController | undefined;
+  /** Files the tools wrote since the goal was set: outside git, what the goal's final check reads. */
+  private goalWritten = new Set<string>();
+  /** The full baseline of the goal set in this process (the goal record keeps a short form). */
+  private goalBase: { setAt: number; base: Baseline } | undefined;
   /** The latest run(), with the goal turns that followed it, for settled(). */
   private lastRun: Promise<void> | undefined;
 
@@ -546,7 +554,11 @@ export class Agent {
    */
   startGoal(condition: string): GoalState {
     this.judging?.abort();
-    const g = newGoal(condition, this.o.config.goal.maxTurns, this.goal?.gates ?? []);
+    // The working tree as it is now: the final check reads what changed from here.
+    const base = this.o.config.goal.finalCheck ? takeBaselineSync(this.o.cwd) : undefined;
+    const g = newGoal(condition, this.o.config.goal.maxTurns, this.goal?.gates ?? [], base && storable(base));
+    this.goalWritten = new Set();
+    this.goalBase = base && { setAt: g.setAt, base };
     this.saveGoal(g, `Goal set: ${g.condition}`, 'info');
     if (this.running) this.steer(kickoff(g));
     else void this.run(kickoff(g));
@@ -572,9 +584,11 @@ export class Agent {
       turns: 0,
       idleTurns: 0,
       maxTurns: this.o.config.goal.maxTurns,
+      handoffs: 0,
     };
     delete next.note;
     delete next.endedAt;
+    delete next.checkedHash;
     this.saveGoal(next, `Goal resumed: ${g.condition}`, 'info');
     const text =
       `[Goal] Resumed by the user. Keep working toward: ${g.condition}` +
@@ -652,12 +666,20 @@ export class Agent {
       if (cur.gates.join('\0') !== g.gates.join('\0')) continue;
       const next: GoalState = { ...cur, idleTurns: idle, lastReason: verdict.reason };
       if (verdict.verdict === 'met') {
-        this.saveGoal(
-          { ...next, status: 'met', endedAt: Date.now() },
-          `Goal met: ${verdict.reason}`,
-          'success',
-        );
-        return;
+        const after = this.o.config.goal.finalCheck
+          ? await this.finalGoalCheck(next, gates, verdict.reason, seq)
+          : undefined;
+        if (after === undefined) {
+          if (!this.o.config.goal.finalCheck)
+            this.saveGoal(
+              { ...next, status: 'met', endedAt: Date.now() },
+              `Goal met: ${verdict.reason}`,
+              'success',
+            );
+          return;
+        }
+        stop = after;
+        continue;
       }
       if (verdict.verdict === 'impossible') {
         this.saveGoal(
@@ -693,6 +715,137 @@ export class Agent {
       );
       stop = await this.turn(text);
     }
+  }
+
+  /**
+   * The goal looks met: check the work once more in a separate session (src/verify/check.ts). Met: the goal is
+   * met. Unfinished: a fresh session gets the goal, what was done and what is left, and its turn's stop is
+   * returned for the goal loop to carry on. Undefined: nothing more to do here (met, paused, or superseded).
+   */
+  private async finalGoalCheck(
+    g: GoalState,
+    gates: GateResult[],
+    reason: string,
+    seq: number,
+  ): Promise<TurnStop | undefined> {
+    const cfg = this.o.config.goal;
+    const met = (how: string) =>
+      this.saveGoal({ ...g, status: 'met', endedAt: Date.now() }, `Goal met: ${reason}${how}`, 'success');
+    const ctl = new AbortController();
+    this.judging = ctl;
+    this.emit({ type: 'goal', goal: g, checking: true });
+    this.emit({ type: 'status', text: 'Checking the work in a separate session…' });
+    let verdict: Awaited<ReturnType<typeof finalCheck>>;
+    let change: Awaited<ReturnType<typeof changeSince>>;
+    const summary = this.lastReply();
+    try {
+      const base = this.goalBase?.setAt === g.setAt ? this.goalBase.base : (g.base ?? { untracked: [] });
+      change = await changeSince(this.o.cwd, base, [...this.goalWritten], cfg.diffChars);
+      if (change.empty && !gates.length) {
+        // Nothing changed and nothing ran: no evidence to judge, so the goal's own check stands.
+        if (this.judging === ctl) this.judging = undefined;
+        met('');
+        return undefined;
+      }
+      verdict = await finalCheck(
+        this.o.model,
+        {
+          task: g.condition,
+          summary: cut(summary, 4000),
+          changes: change.empty ? '(no changes)' : `${change.stat}\n\n${change.diff}`,
+          ...(gates.length
+            ? {
+                commands: gates
+                  .map((r) => `$ ${r.command} (${r.ok ? 'passed' : 'FAILED'})\n${r.output}`)
+                  .join('\n\n'),
+              }
+            : {}),
+        },
+        ctl.signal,
+      );
+    } catch (e) {
+      if (this.judging === ctl) this.judging = undefined;
+      if (seq !== this.turnSeq || this.goal?.setAt !== g.setAt || this.goal.status !== 'active') {
+        this.emit({ type: 'goal', goal: this.goal, checking: false });
+        return undefined;
+      }
+      this.pauseGoal(
+        ctl.signal.aborted
+          ? 'Paused because you interrupted the final check. /goal resume to carry on.'
+          : `Paused because the final check failed: ${friendly(e)} /goal resume to try again.`,
+      );
+      return undefined;
+    }
+    if (this.judging === ctl) this.judging = undefined;
+    const cur = this.goal;
+    if (seq !== this.turnSeq || this.running || cur?.setAt !== g.setAt || cur.status !== 'active') {
+      this.emit({ type: 'goal', goal: cur, checking: false });
+      return undefined;
+    }
+    if (ctl.signal.aborted) {
+      // Esc landed as the answer came in: the user wants to stop, so no fresh session starts.
+      this.pauseGoal('Paused because you interrupted the final check. /goal resume to carry on.');
+      return undefined;
+    }
+    if (verdict.done) {
+      met(' Checked in a separate session against the changes.');
+      return undefined;
+    }
+    const left = workLeft(verdict);
+    const list = left.map((w) => `- ${w}`).join('\n');
+    const used = g.handoffs ?? 0;
+    const stopWith = (note: string, message: string) => {
+      this.saveGoal({ ...g, status: 'paused', lastReason: left.join(' '), note }, message, 'warn');
+      return undefined;
+    };
+    if (g.checkedHash === change.hash)
+      return stopWith(
+        'Paused: the last fresh session changed nothing. /goal resume to carry on.',
+        `The goal looked met, but a separate check found work missing, and the last fresh session changed nothing, so the goal is paused:\n${list}`,
+      );
+    if (used >= cfg.handoffs)
+      return stopWith(
+        `Paused: still unfinished after ${used} fresh session${used === 1 ? '' : 's'}. /goal resume to carry on.`,
+        `The goal looked met, but a separate check found work missing` +
+          (used ? ` after ${used} fresh session${used === 1 ? '' : 's'}` : '') +
+          `, so the goal is paused:\n${list}`,
+      );
+    const next: GoalState = {
+      ...g,
+      handoffs: used + 1,
+      checkedHash: change.hash,
+      lastReason: left.join(' '),
+      turns: g.turns + 1,
+      totalTurns: g.totalTurns + 1,
+    };
+    const text = handoff({ task: g.condition, summary, stat: change.stat, work: left, gates: g.gates });
+    if (this.o.freshSession) {
+      const written = this.goalWritten;
+      this.o.freshSession(); // setSession: the new session has no goal until it is saved there below
+      this.goalWritten = written;
+    }
+    this.saveGoal(
+      next,
+      `The goal looked met, but a separate check found work missing:\n${list}\n` +
+        `Continuing in a fresh session (${next.handoffs} of ${cfg.handoffs}).`,
+      'info',
+    );
+    return this.turn(text);
+  }
+
+  /** The text of the agent's last reply (its reasoning left out): what it says it did. */
+  private lastReply(): string {
+    const msgs = this.o.session.messages();
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i]!;
+      if (m.role !== 'assistant') continue;
+      const t = m.content
+        .map((b) => (b.type === 'text' ? b.text : ''))
+        .join('')
+        .trim();
+      if (t) return t;
+    }
+    return '';
   }
 
   /** Run the goal's quality gates in the sandbox, one after another, stopping at the first that fails. */
@@ -1774,6 +1927,10 @@ export class Agent {
         return;
       }
       let result = await this.o.tools.run(p.call.name, p.input, this.toolContext(signal, p.call.id));
+      if (this.goal?.status === 'active' && p.tool?.risk === 'edit' && !result.isError) {
+        const path = p.tool.primaryArg?.(p.input as never);
+        if (path) this.goalWritten.add(path);
+      }
       const after = await this.o.hooks?.afterTool?.({
         agentId: this.id,
         name: p.call.name,

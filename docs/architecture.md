@@ -8,6 +8,8 @@ src/
     agent.ts         the loop: stream → tool calls → approvals → results → repeat; steering, abort, compaction
     session.ts       append-only JSONL tree (branching)
     goal.ts          /goal: the check after each turn, gates, continuation messages
+  verify/            a goal's final check: the diff since the goal was set (evidence.ts), the check in its own
+                     session and the handoff to a fresh one (check.ts)
     compaction.ts    transactional chunked summarisation at a safe cut; context.ts: sizing, sanitising, limits
     broker.ts        serialises approval/question prompts from many agents into one UI
     prompt.ts        system prompt (+ AGENTS.md, skills, swarm role)

@@ -4,6 +4,13 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **`/goal` checks the work before it calls a goal met.** When the goal's own check says it is met, the running
+  model is asked once more in a session of its own (no conversation, no tools, no reasoning) whether the change
+  since the goal was set does the whole task. If not, a fresh session picks the goal up with a handoff: the goal,
+  what was done, the files changed and what is left. At most `goal.handoffs` (2) fresh sessions, and a session
+  that changes nothing pauses the goal. `scripts/bench-verify.ts` measures how often it would send finished work
+  round again on your model. Off with `goal.finalCheck: false`.
+
 - **Editing `AGENTS.md` no longer makes the server re-read the conversation.** The system prompt was rebuilt for
   every request, reading the instruction files and the date again, so an edit (or midnight UTC) changed the start
   of the prompt and the server's cache was lost. Both are now held for the conversation and read again for a new

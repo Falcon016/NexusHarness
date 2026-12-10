@@ -322,6 +322,8 @@ export class Runtime {
       approver: (req, sig) => rt.broker.approver(req, sig),
       system: () => rt.systemPrompt('main'),
       settingsNote: () => rt.settingsNoteFor('main'),
+      // A goal's final check hands unfinished work to a fresh session (docs/goal.md).
+      freshSession: () => rt.newSession(),
       hooks: ext.hooks,
       learner,
     });
