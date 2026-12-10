@@ -73,8 +73,10 @@ It has **no default model**: you pick one, and the harness reads that model's re
   [Details](docs/computer-use.md).
 - **Goals (`/goal`).** Give the agent a condition (`/goal the tests pass and the build succeeds`) and it keeps
   working, turn after turn, until a check says it holds; each time it is not, the reason goes back to the agent.
-  Shell commands can be set as gates that must pass first. No turn limit; a model that stops using tools is nudged
-  to act; it pauses on Esc or an error. [Details](docs/goal.md).
+  Shell commands can be set as gates that must pass first. When the goal looks met, the model checks the diff once
+  more in a session of its own (no conversation, no reasoning); work it finds missing goes to a fresh session, at
+  most twice. No turn limit; a model that stops using tools is nudged to act; it pauses on Esc or an error.
+  [Details](docs/goal.md).
 - **Sentry mode (`/sentry`).** A defensive mode: it watches this machine and your LAN for the changes an intruder
   makes (new accounts, SSH keys, setuid programs, listening ports, startup items, password guessing), has a sentry
   agent look into them, and puts up narrow, reversible shields. It blocks an attacking outside address or

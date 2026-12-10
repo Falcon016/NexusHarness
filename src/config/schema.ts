@@ -337,8 +337,18 @@ export const configSchema = z.object({
       maxTurns: z.number().int().min(0).default(0),
       /** How long one quality gate (a shell command set with /goal gate) may run, in seconds. */
       gateTimeoutSec: z.number().int().min(5).max(3600).default(300),
+      /**
+       * When the goal looks met, the running model checks the work once more in a session of its own (no
+       * conversation, no tools, no reasoning), from the goal, the summary, the diff and the gates' output. Work it
+       * finds missing goes to a fresh session. See docs/goal.md.
+       */
+      finalCheck: z.boolean().default(true),
+      /** Fresh sessions the final check may start for one goal before it pauses for you. */
+      handoffs: z.number().int().min(0).max(10).default(2),
+      /** How much of the diff the final check reads, in characters. */
+      diffChars: z.number().int().min(2000).max(200_000).default(14_000),
     })
-    .default({ maxTurns: 0, gateTimeoutSec: 300 }),
+    .default({ maxTurns: 0, gateTimeoutSec: 300, finalCheck: true, handoffs: 2, diffChars: 14_000 }),
   // `nacre` is the theme's name from before the rename.
   theme: z.preprocess((v) => (v === 'nacre' ? 'nexus' : v), z.enum(['nexus', 'mono'])).default('nexus'),
   /** Show agents' reasoning in full in the terminal UI (toggle with ctrl+t or /thinking). */

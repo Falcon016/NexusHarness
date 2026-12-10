@@ -4,14 +4,6 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
-- **Computer use (`/computer on`).** The agent can see the screen and use the mouse and keyboard of the real
-  desktop: `computer_screenshot` (shrunk to 1280 px on the longer side) and `computer` (click, double/right/middle
-  click, move, drag, scroll, type, key chords, wait). Coordinates are in the screenshot's pixels and scaled to the
-  screen, and a fresh screenshot follows each action. Every action follows the approval mode active at that moment;
-  a session grant covers one kind of action. Push the pointer into the top-left corner to stop it. Linux X11
-  (xdotool), Windows and WSL (PowerShell with a C# helper), macOS (cliclick) and Wayland (grim, ydotool); refused
-  in the container sandbox. Off by default; a built-in `computer-use` skill teaches the model to work this way.
-  See [docs/computer-use.md](docs/computer-use.md).
 - **Editing `AGENTS.md` no longer makes the server re-read the conversation.** The system prompt was rebuilt for
   every request, reading the instruction files and the date again, so an edit (or midnight UTC) changed the start
   of the prompt and the server's cache was lost. Both are now held for the conversation and read again for a new

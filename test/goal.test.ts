@@ -191,7 +191,7 @@ describe('/goal: keep working until a check says the goal is met', () => {
       ],
       [verdict('met', 'The gate passed and done.txt exists.')],
     );
-    const { agent } = makeAgent(ws.dir, p);
+    const { agent } = makeAgent(ws.dir, p, { config: { goal: { finalCheck: false } } });
     agent.startGoal('done.txt exists');
     agent.setGoalGates([gate]);
     await agent.settled();
@@ -310,7 +310,7 @@ describe('/goal: keep working until a check says the goal is met', () => {
         verdict('met', 'The gate passed and done.txt exists.'),
       ],
     );
-    const { agent } = makeAgent(ws.dir, p);
+    const { agent } = makeAgent(ws.dir, p, { config: { goal: { finalCheck: false } } });
     agent.startGoal('done.txt exists');
     while (!agent.checkingGoal) await new Promise((r) => setTimeout(r, 5));
     agent.setGoalGates([gate]);

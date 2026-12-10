@@ -18,6 +18,7 @@ import type { AddressInfo } from 'node:net';
  *   "bigwrite"     → writes styles/big.css (60 lines) with a tool call whose arguments stream in over ~3s
  *   (summaries)    → a compaction request gets ~1s of reasoning, then ~1s of summary
  *   "[Goal check]" → a goal check: met once a tool has run in the conversation, else not met
+ *   a goal's final check (its own system prompt, no tools) → done unless the changes are "(no changes)"
  *   "messy"        → calls bash for output with tabs, colours and carriage returns
  *   "tabby"        → a reply with tabs, colour codes and carriage returns of its own
  *   anything else  → plain text reply
@@ -102,7 +103,11 @@ export function startMockLlm(
         return;
       }
       const lastText = String(typeof last.content === 'string' ? last.content : JSON.stringify(last.content));
-      if (last.role === 'user' && lastText.includes('[Goal check]')) {
+      if (!j.tools?.length && system.includes('You check whether a coding task is finished')) {
+        // A goal's final check, in its own session: done when the changes show something.
+        const done = !lastText.includes('(no changes)');
+        text(JSON.stringify({ done, missing: done ? [] : ['Nothing was changed.'], unrequested: [] }));
+      } else if (last.role === 'user' && lastText.includes('[Goal check]')) {
         // A goal check: met once some tool has run in the conversation (there is evidence), otherwise not.
         const worked = j.messages.some((m) => m.role === 'tool');
         text(
