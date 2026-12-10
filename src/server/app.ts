@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { goalCommand } from '../agent/goal.js';
+import { computerCommand } from '../computer/command.js';
 import { readFile } from 'node:fs/promises';
 import {
   createServer as createHttp,
@@ -351,6 +352,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       case 'swarm':
         await s.swarm(str('action'), str('arg') || undefined);
         return json(res, 200, { ok: true });
+      case 'computer':
+        return json(res, 200, await computerCommand(s.runtime, str('args')));
       case 'browser':
         await s.browser(str('action'));
         return json(res, 200, { ok: true });

@@ -121,6 +121,7 @@ export function App({ runtime, store, theme, initialPrompt }: Props) {
     runtime.events.on('effort', setEffort);
     runtime.events.on('reasoning', () => force((n) => n + 1));
     runtime.events.on('learning', () => force((n) => n + 1));
+    runtime.events.on('computer', () => force((n) => n + 1));
     runtime.events.on('todos', setTodos);
     runtime.events.on('model', () => force((n) => n + 1));
     runtime.events.on('sentry', (a) => {
@@ -395,6 +396,7 @@ export function App({ runtime, store, theme, initialPrompt }: Props) {
             }
           />
           <Footer
+            computer={!!runtime.computer}
             mode={mode}
             effort={effort}
             reasoning={runtime.config.reasoning.mode}

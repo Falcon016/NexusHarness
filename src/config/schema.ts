@@ -174,6 +174,32 @@ export const configSchema = z.object({
     })
     .default({ allowedUsers: [] }),
 
+  /**
+   * Computer use: the agent sees the screen and works the mouse and keyboard of the real desktop
+   * (docs/computer-use.md). Off by default; /computer on turns it on. Every action follows the approval mode.
+   */
+  computer: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Which desktop: worked out from the system by default (WSL drives the Windows desktop). */
+      target: z.enum(['auto', 'x11', 'wayland', 'windows', 'macos']).default('auto'),
+      /** The longer side of a screenshot as the model sees it. Smaller is cheaper; text gets hard to read below ~1000. */
+      maxSide: z.number().int().min(320).max(4096).default(1280),
+      /** Send a screenshot after each action, so the model sees what happened. */
+      screenshotAfter: z.boolean().default(true),
+      /** How long to let the screen settle after an action before that screenshot, in milliseconds. */
+      settleMs: z.number().int().min(0).max(5000).default(400),
+      /** Refuse actions while you hold the mouse pointer in the top-left corner of the screen (your stop signal). */
+      failsafe: z.boolean().default(true),
+    })
+    .default({
+      enabled: false,
+      target: 'auto',
+      maxSide: 1280,
+      screenshotAfter: true,
+      settleMs: 400,
+      failsafe: true,
+    }),
   browser: z
     .object({
       enabled: z.boolean().default(true),

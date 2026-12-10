@@ -18,6 +18,7 @@ src/
   policy/engine.ts   approval decisions (modes + rules + blocklist + grants)
   sandbox/           guard (path confinement), container (docker/podman), shell detection
   browser/           Playwright service (policy, control hand-off) + the browser_* tools
+  computer/          computer use: per-platform desktop (screenshots, mouse, keys), PNG scaling, the computer tools
   swarm/             message bus, wake rules, budget guard, persistence (store.ts), swarm_* tools
   server/            `nexus serve`: HTTP + SSE API, auth, session manager (web/ holds the dashboard)
   ext/               extensions, skills, prompt templates, MCP client

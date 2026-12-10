@@ -47,6 +47,14 @@ container. Bypass is part of the <kbd>Shift</kbd>+<kbd>Tab</kbd> cycle (ask → 
 in red; `/mode bypass`, `--approval bypass` and `approval.mode` set it too. With the sandbox `off` it runs anything
 the model writes with your full privileges: pair it with `container` for work you do not watch.
 
+## Computer use
+
+`/computer on` lets the agent see the screen and use the mouse and keyboard of the real desktop, outside any
+sandbox. Each action goes through the approval mode (asked in `ask` and `edits`, refused in `plan`, run in `auto`
+and `bypass`). With the `container` sandbox the computer tools refuse. Screen content is untrusted input, like a
+web page. The user can stop it by pushing the pointer into the top-left corner. Only the user config or the command
+can turn it on, never a project's config. See [computer-use.md](computer-use.md).
+
 ## Conversation integrity
 
 Compaction is always on, triggers at 80% of the context window, and holds the chat until a transactional summary is

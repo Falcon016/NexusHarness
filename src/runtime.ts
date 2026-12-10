@@ -10,6 +10,8 @@ import { sessionsTool } from './tools/sessions.js';
 import { browserTools } from './browser/tools.js';
 import { managedBrowserDir } from './browser/install.js';
 import { BrowserService } from './browser/service.js';
+import { ComputerService } from './computer/service.js';
+import { computerTools } from './computer/tools.js';
 import { AuthStore } from './config/auth.js';
 import { BUILTIN_PROVIDERS, loadConfig, trustProject, type LoadedConfig } from './config/load.js';
 import type { ApprovalMode, Config, PartialConfig, SandboxMode, SwarmAgentConfig } from './config/schema.js';
@@ -171,6 +173,8 @@ export type RuntimeEvents = {
   reasoning: Config['reasoning']['mode'];
   learning: boolean;
   browser: BrowserService | undefined;
+  /** Computer use was turned on or off. */
+  computer: ComputerService | undefined;
   /** Sentry mode found something, put up a shield, or reported (also sent when it turns on or off). */
   sentry: Alert;
 };
@@ -343,6 +347,12 @@ export class Runtime {
       systemOverride,
     );
     rt.warnings = warnings;
+    if (config.computer.enabled)
+      try {
+        rt.startComputer();
+      } catch (e) {
+        warnings.push(`Computer use is on but can't start: ${(e as Error).message}`);
+      }
     rt.learner = learner;
     rt.skillDirs = { trusted, projectRoot };
     if (mesh) rt.startMesh(mesh);
@@ -494,6 +504,38 @@ export class Runtime {
       this.browser = undefined;
     }
     this.events.emit('browser', this.browser);
+  }
+
+  /** Computer use (docs/computer-use.md): the desktop's screen, mouse and keyboard, for the main agent only. */
+  computer: ComputerService | undefined;
+
+  private startComputer(service = new ComputerService(this.config.computer)): void {
+    this.computer = service;
+    for (const t of computerTools) this.tools.register(t);
+    this.agent.setServices({ computer: this.computer });
+  }
+
+  /**
+   * Turn computer use on or off (saved). Turning it on checks that this machine's desktop can be reached (X11
+   * with xdotool, Windows, macOS with cliclick…) and says what is missing if not, leaving it off.
+   */
+  async setComputer(enabled: boolean): Promise<ComputerService | undefined> {
+    if (enabled && !this.computer) {
+      const probe = new ComputerService(this.config.computer);
+      await probe.check(); // throws, with what to install, when the desktop can't be reached
+      this.startComputer(probe);
+    } else if (!enabled && this.computer) {
+      for (const t of computerTools) this.tools.unregister(t.name);
+      this.agent.setServices({ computer: undefined });
+      this.computer = undefined;
+    }
+    this.config.computer = { ...this.config.computer, enabled };
+    editUserConfig((c) => {
+      const prev = (c as { computer?: Record<string, unknown> }).computer ?? {};
+      return { ...c, computer: { ...prev, enabled } };
+    }, this.loaded.paths);
+    this.events.emit('computer', this.computer);
+    return this.computer;
   }
 
   /** Learning from tool calls (docs/learning.md). */

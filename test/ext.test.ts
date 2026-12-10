@@ -85,6 +85,7 @@ describe('built-in skills', () => {
     const warnings = store.load([{ dir: BUILTIN_SKILLS_DIR, source: 'built-in' }]);
     expect(warnings).toEqual([]);
     expect(store.names().sort()).toEqual([
+      'computer-use',
       'debugging',
       'documents',
       'frontend-design',
