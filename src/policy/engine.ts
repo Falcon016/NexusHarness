@@ -151,6 +151,8 @@ function ruleLabel(r: Rule): string {
 export function grantKey(tool: AnyTool, input: unknown): string {
   const arg = tool.primaryArg?.(input as never);
   if (tool.name === 'bash' && arg) return `bash:${arg.trim().split(/\s+/).slice(0, 2).join(' ')}`;
+  // Computer use: a grant covers one kind of action (every click, every key press), never all of them.
+  if (tool.name === 'computer' && arg) return `computer:${arg.split(' ')[0]}`;
   if (tool.risk === 'network' || tool.name === 'browser_navigate') {
     try {
       return `${tool.name}:${new URL(arg ?? '').hostname}`;
@@ -165,5 +167,6 @@ export function describeGrant(key: string): string {
   const i = key.indexOf(':');
   if (i === -1) return `every ${key} call`;
   const [name, what] = [key.slice(0, i), key.slice(i + 1)];
+  if (name === 'computer') return `every computer ${what}`;
   return name === 'bash' ? `commands starting with "${what}"` : `${name} on ${what}`;
 }

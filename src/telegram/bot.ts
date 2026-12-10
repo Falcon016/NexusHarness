@@ -1,5 +1,6 @@
 import type { AgentEvent, ApprovalRequest, ApprovalResponse } from '../agent/agent.js';
 import { goalCommand } from '../agent/goal.js';
+import { computerCommand } from '../computer/command.js';
 import { Session, sessionDir } from '../agent/session.js';
 import { approvalModeSchema } from '../config/schema.js';
 import { projectKey } from '../paths.js';
@@ -40,6 +41,7 @@ const COMMANDS = [
   { command: 'status', description: 'Model, approvals, context and folder' },
   { command: 'mode', description: 'Approvals: ask, edits, auto, plan or bypass' },
   { command: 'model', description: 'Show or switch the model' },
+  { command: 'computer', description: 'Let the agent use the screen, mouse and keyboard: on, off or status' },
   { command: 'goal', description: 'Work until a condition holds: /goal <condition>, pause, resume, clear' },
   { command: 'compact', description: 'Summarise the older conversation now' },
   { command: 'context', description: 'Show or set the context window (e.g. /context 128k)' },
@@ -405,6 +407,11 @@ class ChatSession {
               ? '/context auto goes back to the server.'
               : 'Set it with /context 128k.'),
         );
+        return;
+      }
+      case 'computer': {
+        const r = await computerCommand(rt, arg);
+        await this.say(escapeHtml(r.text));
         return;
       }
       case 'goal': {

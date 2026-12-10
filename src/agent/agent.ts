@@ -23,6 +23,7 @@ import { Emitter } from '../util/emitter.js';
 import { redact } from '../util/redact.js';
 import { estimateTokens, truncateMiddle } from '../util/text.js';
 import type { BrowserService } from '../browser/service.js';
+import type { ComputerService } from '../computer/service.js';
 import type { SwarmMember } from '../swarm/types.js';
 import { compact, CompactionError, type CompactResult, type SummaryProgress } from './compaction.js';
 import {
@@ -167,6 +168,7 @@ export interface AgentServices {
   ask?: (q: Question) => Promise<string>;
   setTodos?: (todos: TodoItem[]) => void;
   browser?: BrowserService;
+  computer?: ComputerService;
   swarm?: SwarmMember;
   skills?: SkillAccess;
   history?: HistorySource;
@@ -1635,6 +1637,7 @@ export class Agent {
         s.setTodos?.(todos);
       },
       ...(s.browser ? { browser: s.browser } : {}),
+      ...(s.computer ? { computer: s.computer } : {}),
       ...(s.swarm ? { swarm: s.swarm } : {}),
       ...(s.skills ? { skills: s.skills } : {}),
       ...(s.history ? { history: s.history } : {}),

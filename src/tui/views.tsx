@@ -720,7 +720,10 @@ export function Footer({
   reasoning,
   sentry,
   learning,
+  computer,
 }: {
+  /** Computer use is on: the agent can work the mouse and keyboard. */
+  computer?: boolean;
   mode: ApprovalMode;
   sandbox: string;
   snap: UiSnapshot;
@@ -805,6 +808,18 @@ export function Footer({
         ]
       : []),
     ...(snap.browser.open ? [part('browser', 4, <Text color={t.blue}>browser</Text>)] : []),
+    // It drives the real desktop, so it stays in view (it gives way only after the mode itself).
+    ...(computer
+      ? [
+          part(
+            'computer',
+            1,
+            <Text color={t.rose} bold>
+              computer
+            </Text>,
+          ),
+        ]
+      : []),
     ...(queued ? [part(`${queued} queued`, 1, <Text color={t.gold}>{queued} queued</Text>)] : []),
     ...(snap.showThinking
       ? [part(`${GLYPH.think} thinking shown`, 8, <Text color={t.sky}>{GLYPH.think} thinking shown</Text>)]

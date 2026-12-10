@@ -1262,6 +1262,10 @@ async function slash(text) {
       return void (await post('settings', { sandbox: arg }));
     case 'model':
       return void (await post('settings', { model: arg }));
+    case 'computer': {
+      const r = await post('computer', { args: arg });
+      return toast(r.text, r.level === 'warn' || r.level === 'error' ? 'error' : undefined);
+    }
     case 'goal': {
       const r = await post('goal', { args: arg });
       return r.text ? toast(r.text, r.level === 'warn' ? 'error' : undefined) : undefined;
@@ -1273,7 +1277,7 @@ async function slash(text) {
       ));
     default:
       return toast(
-        'Commands: /goal <condition|pause|resume|clear>, /compact [focus], /clear, /stop, /mode <m>, /sandbox <s>, /model <provider/model>, /swarm <duo|trio|stop>',
+        'Commands: /goal <condition|pause|resume|clear>, /computer <on|off>, /compact [focus], /clear, /stop, /mode <m>, /sandbox <s>, /model <provider/model>, /swarm <duo|trio|stop>',
       );
   }
 }
