@@ -46,6 +46,7 @@ import type { Session } from './session.js';
 import type { HistorySource } from './history.js';
 import { draftInfo } from './draft.js';
 import { MAX_TEXT_CALL_NOTES, textCallNote, textToolCalls } from './textcalls.js';
+import { TODO_CHECK } from './notes.js';
 import type { MeshService } from '../mesh/tasks.js';
 import {
   emptyStats,
@@ -248,7 +249,7 @@ const PROGRESS_EVERY = 20;
 /** Tool calls the model itself got wrong (as opposed to ones that were denied or interrupted). */
 const MALFORMED = /^(Invalid input for |Tool call arguments were not valid JSON|Unknown tool )/;
 
-export const TODO_CHECK = '[Task list check]';
+export { TODO_CHECK } from './notes.js';
 
 const formatTodos = (todos: TodoItem[]) =>
   todos
