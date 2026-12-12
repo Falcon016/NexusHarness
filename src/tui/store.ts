@@ -2,6 +2,7 @@ import { cleanText } from './clean.js';
 import type { AgentEvent } from '../agent/agent.js';
 import { TODO_CHECK, type Agent } from '../agent/agent.js';
 import { isLoopNote } from '../agent/loops.js';
+import { TOOL_CALL_NOTE } from '../agent/textcalls.js';
 import type { BrowserEvent } from '../browser/service.js';
 import type { Message } from '../llm/types.js';
 import { GOAL_TAG, type GoalState } from '../agent/goal.js';
@@ -771,7 +772,12 @@ export function replayInto(store: UiStore, messages: Message[]): void {
         if (m.role === 'user') {
           // The goal's own messages are shown as the notices they were when they happened, in one line.
           if (b.text.startsWith(GOAL_TAG)) store.notice(oneLine(b.text).slice(0, 200), 'info');
-          else if (!b.text.startsWith(TODO_CHECK) && !b.text.startsWith(SETTINGS_NOTE) && !isLoopNote(b.text))
+          else if (
+            !b.text.startsWith(TODO_CHECK) &&
+            !b.text.startsWith(SETTINGS_NOTE) &&
+            !b.text.startsWith(TOOL_CALL_NOTE) &&
+            !isLoopNote(b.text)
+          )
             store.user(b.text);
         } else store.push({ kind: 'assistant', text: b.text, agent: 'main' });
       } else if (b.type === 'tool_use') {
