@@ -14,6 +14,8 @@ export const TOOL_CALL_NOTE = '[Tool call check]';
 export const MAX_TEXT_CALL_NOTES = 2;
 
 const FENCE = /```[\s\S]*?```/g;
+// Inline code: `x` or ``x``, on one line. A reply that names the format in backticks is talking about it.
+const INLINE_CODE = /(`{1,2})[^`\n]+?\1/g;
 // The shapes models use: Qwen/Hermes `<tool_call>`, `<function=name>`, and Anthropic-style `<invoke name="…">`.
 const FUNCTION_TAG = /<function=([\w.:-]+)\s*>/g;
 const INVOKE_TAG = /<invoke\s+name\s*=\s*["']([\w.:-]+)["']\s*>/g;
@@ -22,11 +24,11 @@ const JSON_NAME = /"name"\s*:\s*"([\w.:-]+)"/;
 
 /**
  * The tool names written as a call in a reply's text, or undefined when the reply holds no such call.
- * Examples inside code fences are ignored: an answer about the format is not a call. The list can be empty
+ * Examples inside code fences or inline code are ignored: an answer about the format is not a call. The list can be empty
  * when a call was written but its tool could not be read.
  */
 export function textToolCalls(text: string): string[] | undefined {
-  const t = text.replace(FENCE, '');
+  const t = text.replace(FENCE, '').replace(INLINE_CODE, '');
   const names: string[] = [];
   for (const m of t.matchAll(FUNCTION_TAG)) names.push(m[1]!);
   for (const m of t.matchAll(INVOKE_TAG)) names.push(m[1]!);

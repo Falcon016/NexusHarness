@@ -7,10 +7,27 @@ First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 - **A tool call written as text no longer looks like the end of the turn.** A model that calls a tool it was not
   given (`browser_evaluate`, from another harness) gets the call back from the server as plain text, with no
   structured call, so the agent saw a finished reply and stopped until the user typed "continue". The agent now
-  recognises a call written as text (`<tool_call>`, `<function=…>`, `<invoke name="…">`; examples inside code
-  fences are ignored), tells the model the tool does not exist and which similar ones do, and asks again. It
+  recognises a call written as text (`<tool_call>`, `<function=…>`, `<invoke name="…">`; examples in code fences
+  or inline code are ignored), tells the model the tool does not exist and which similar ones do, and asks again. It
   does this at most twice per request, so a stubborn model cannot loop. The note is a `[Tool call check]`
-  message, hidden from the transcript and prompt history like the other harness notes.
+  message, hidden from the transcript, `/resume`, the sessions tool and `/export` like the other harness notes.
+- **`/export` leaves out the harness's notes to the model.** Task list, loop, reasoning, settings and tool call
+  notes were written into the Markdown as if you had typed them; goal messages and compaction summaries are now
+  labelled as such.
+- **`/goal` checks the work before it calls a goal met.** When the goal's own check says it is met, the running
+  model is asked once more in a session of its own (no conversation, no tools, no reasoning) whether the change
+  since the goal was set does the whole task. If not, a fresh session picks the goal up with a handoff: the goal,
+  what was done, the files changed and what is left. At most `goal.handoffs` (2) fresh sessions, and a session
+  that changes nothing pauses the goal. `scripts/bench-verify.ts` measures how often it would send finished work
+  round again on your model. Off with `goal.finalCheck: false`.
+- **Computer use (`/computer on`).** The agent can see the screen and use the mouse and keyboard of the real
+  desktop: `computer_screenshot` (shrunk to 1280 px on the longer side) and `computer` (click, double/right/middle
+  click, move, drag, scroll, type, key chords, wait). Coordinates are in the screenshot's pixels and scaled to the
+  screen, and a fresh screenshot follows each action. Every action follows the approval mode active at that moment;
+  a session grant covers one kind of action. Push the pointer into the top-left corner to stop it. Linux X11
+  (xdotool), Windows and WSL (PowerShell with a C# helper), macOS (cliclick) and Wayland (grim, ydotool); refused
+  in the container sandbox. Off by default; a built-in `computer-use` skill teaches the model to work this way.
+  See [docs/computer-use.md](docs/computer-use.md).
 - **Editing `AGENTS.md` no longer makes the server re-read the conversation.** The system prompt was rebuilt for
   every request, reading the instruction files and the date again, so an edit (or midnight UTC) changed the start
   of the prompt and the server's cache was lost. Both are now held for the conversation and read again for a new
