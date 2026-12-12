@@ -45,6 +45,7 @@ const CHUNK = 64 * 1024;
 const TODO_CHECK = '[Task list check]';
 const LOOP_NOTE = '[Loop check]';
 const THINK_NOTE = '[Reasoning budget]';
+const CALL_NOTE = '[Tool call check]';
 
 function readSlice(file: string, from: 'start' | 'end', bytes = CHUNK): string {
   const fd = openSync(file, 'r');
@@ -70,6 +71,7 @@ const userText = (m: Message): string | undefined => {
     !t.startsWith(TODO_CHECK) &&
     !t.startsWith(LOOP_NOTE) &&
     !t.startsWith(THINK_NOTE) &&
+    !t.startsWith(CALL_NOTE) &&
     !t.startsWith('[Settings changed]') &&
     !t.startsWith('[Summary of the earlier conversation')
     ? t

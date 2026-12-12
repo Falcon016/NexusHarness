@@ -4,6 +4,13 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **A tool call written as text no longer looks like the end of the turn.** A model that calls a tool it was not
+  given (`browser_evaluate`, from another harness) gets the call back from the server as plain text, with no
+  structured call, so the agent saw a finished reply and stopped until the user typed "continue". The agent now
+  recognises a call written as text (`<tool_call>`, `<function=…>`, `<invoke name="…">`; examples inside code
+  fences are ignored), tells the model the tool does not exist and which similar ones do, and asks again. It
+  does this at most twice per request, so a stubborn model cannot loop. The note is a `[Tool call check]`
+  message, hidden from the transcript and prompt history like the other harness notes.
 - **Editing `AGENTS.md` no longer makes the server re-read the conversation.** The system prompt was rebuilt for
   every request, reading the instruction files and the date again, so an edit (or midnight UTC) changed the start
   of the prompt and the server's cache was lost. Both are now held for the conversation and read again for a new

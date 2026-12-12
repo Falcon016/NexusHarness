@@ -45,6 +45,7 @@ import {
 import type { Session } from './session.js';
 import type { HistorySource } from './history.js';
 import { draftInfo } from './draft.js';
+import { MAX_TEXT_CALL_NOTES, textCallNote, textToolCalls } from './textcalls.js';
 import type { MeshService } from '../mesh/tasks.js';
 import {
   emptyStats,
@@ -344,6 +345,8 @@ export class Agent {
   /** This run wrote, edited or ran something (not just read): it is in the middle of the work. */
   private changedThisRun = false;
   private todoReminded = false;
+  /** Replies this run that wrote a tool call as text and were told so (see textcalls.ts). */
+  private textCallNotes = 0;
   /** Tool calls seen lately, to notice the model going round in a loop. */
   private actions = new ActionWatch();
   /** Replies in a row stopped for repeating themselves: how firmly the next request discourages it. */
@@ -1050,6 +1053,7 @@ export class Agent {
     this.workedThisRun = false;
     this.changedThisRun = false;
     this.todoReminded = false;
+    this.textCallNotes = 0;
     this.loopedThisRun = false;
     this.roundsThisRun = 0;
     this.request = (
@@ -1246,6 +1250,27 @@ export class Agent {
         (b): b is Extract<ContentBlock, { type: 'tool_use' }> => b.type === 'tool_use',
       );
       if (!calls.length) {
+        // A call written out as text (usually for a tool the model was not given) is not a finished turn:
+        // say what went wrong so the work goes on instead of stopping until the user types "continue".
+        const written =
+          (stopReason === 'end_turn' || stopReason === 'other') && this.textCallNotes < MAX_TEXT_CALL_NOTES
+            ? textToolCalls(message.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n'))
+            : undefined;
+        if (written) {
+          this.textCallNotes++;
+          const note = textCallNote(
+            written,
+            this.o.tools.all().map((t) => t.name),
+          );
+          this.o.session.append({ role: 'user', content: [{ type: 'text', text: note }] }, this.id);
+          this.emit({
+            type: 'status',
+            text: written.length
+              ? `The model wrote a call to ${written.join(', ')} as text: telling it and asking again`
+              : 'The model wrote a tool call as text: telling it and asking again',
+          });
+          continue;
+        }
         const reminder = stopReason === 'end_turn' ? this.todoReminder() : undefined;
         if (reminder) {
           // The list still shows open items after the work is done: one nudge to bring it up to date.
