@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { ContentBlock, Message } from '../llm/types.js';
+import { isHarnessNote, SUMMARY_NOTE } from './notes.js';
 import { Session, type Entry } from './session.js';
 
 /**
@@ -42,10 +43,6 @@ export interface TranscriptEntry {
 }
 
 const CHUNK = 64 * 1024;
-const TODO_CHECK = '[Task list check]';
-const LOOP_NOTE = '[Loop check]';
-const THINK_NOTE = '[Reasoning budget]';
-const CALL_NOTE = '[Tool call check]';
 
 function readSlice(file: string, from: 'start' | 'end', bytes = CHUNK): string {
   const fd = openSync(file, 'r');
@@ -67,15 +64,7 @@ const userText = (m: Message): string | undefined => {
     .map((b) => b.text)
     .join('\n')
     .trim();
-  return t &&
-    !t.startsWith(TODO_CHECK) &&
-    !t.startsWith(LOOP_NOTE) &&
-    !t.startsWith(THINK_NOTE) &&
-    !t.startsWith(CALL_NOTE) &&
-    !t.startsWith('[Settings changed]') &&
-    !t.startsWith('[Summary of the earlier conversation')
-    ? t
-    : undefined;
+  return t && !isHarnessNote(t) && !t.startsWith(SUMMARY_NOTE) ? t : undefined;
 };
 
 /** User prompts found in a piece of a session file (whole lines only; a cut line is skipped). */

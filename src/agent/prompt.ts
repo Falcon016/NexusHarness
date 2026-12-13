@@ -38,7 +38,8 @@ export interface ProjectDoc {
 }
 
 /** How the note that tells the agent about a changed approval mode or sandbox starts. */
-export const SETTINGS_NOTE = '[Settings changed]';
+import { SETTINGS_NOTE } from './notes.js';
+export { SETTINGS_NOTE };
 
 /** The note for a change of approval mode and/or sandbox since the agent was last told. */
 export function settingsNote(change: { mode?: ApprovalMode; sandbox?: string }): string {

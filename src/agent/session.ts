@@ -12,6 +12,7 @@ import {
 import { dirname, join } from 'node:path';
 import type { ContentBlock, Message } from '../llm/types.js';
 import type { GoalState } from './goal.js';
+import { SUMMARY_NOTE } from './notes.js';
 import { sortableId } from '../util/id.js';
 
 export type Entry =
@@ -292,7 +293,7 @@ export class Session {
           // Sent as a user message, so say plainly that it is background: small models otherwise take the goal it
           // restates for a fresh request and start the finished work over.
           text:
-            `[Summary of the earlier conversation. Background only, not a new request.]\n${comp.summary}\n` +
+            `${SUMMARY_NOTE}. Background only, not a new request.]\n${comp.summary}\n` +
             '[End of summary. Work it lists as done is finished; do not redo it. Continue from the messages below.]',
         },
       ],

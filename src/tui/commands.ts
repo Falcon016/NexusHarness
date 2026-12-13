@@ -16,7 +16,8 @@ import { MODE_STYLE } from './theme.js';
 import { formatNodes } from '../mesh/mesh.js';
 import { stepBudget } from '../agent/thinking.js';
 import { formatFindings } from '../sentry/tools.js';
-import { GOAL_USAGE, goalCommand } from '../agent/goal.js';
+import { GOAL_TAG, GOAL_USAGE, goalCommand } from '../agent/goal.js';
+import { isHarnessNote, SUMMARY_NOTE } from '../agent/notes.js';
 import { computerCommand } from '../computer/command.js';
 import { REASONING_EFFORTS, type ReasoningEffort } from '../llm/types.js';
 import {
@@ -1419,8 +1420,20 @@ export const BUILTINS: BuiltinCommand[] = [
       const out: string[] = [`# NexusHarness session ${runtime.agent.session.id}\n`];
       for (const m of runtime.agent.session.messages()) {
         for (const b of m.content) {
-          if (b.type === 'text') out.push(`**${m.role === 'user' ? 'You' : 'Assistant'}**\n\n${b.text}\n`);
-          else if (b.type === 'tool_use')
+          if (b.type === 'text') {
+            // The harness's notes to the model are not part of the conversation; its goal and summary
+            // messages are shown for what they are, not as something you typed.
+            if (m.role === 'user' && isHarnessNote(b.text)) continue;
+            const who =
+              m.role !== 'user'
+                ? 'Assistant'
+                : b.text.startsWith(GOAL_TAG)
+                  ? 'Goal'
+                  : b.text.startsWith(SUMMARY_NOTE)
+                    ? 'Summary'
+                    : 'You';
+            out.push(`**${who}**\n\n${b.text}\n`);
+          } else if (b.type === 'tool_use')
             out.push(`> tool: \`${b.name}\` ${JSON.stringify(b.input).slice(0, 200)}\n`);
         }
       }
