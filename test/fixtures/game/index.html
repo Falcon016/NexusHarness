@@ -20,8 +20,10 @@
     <canvas id="c" width="960" height="540"></canvas>
     <script>
       // A tiny platformer for the harness's tests: arrows move, Space jumps, coins score. `game` is its test hook.
-      const cv = document.getElementById('c'),
-        g = cv.getContext('2d');
+      // Movement is in pixels per second with a clamped time step, so it is the same at 60 fps or on a slow CI
+      // machine (a game that moves a fixed amount per frame passes or fails its tests by the machine's speed).
+      const cv = document.getElementById('c');
+      const g = cv.getContext('2d');
       const keys = {};
       addEventListener('keydown', (e) => {
         keys[e.key] = true;
@@ -35,6 +37,7 @@
         ready: false,
         score: 0,
         frame: 0,
+        time: 0,
         player: { x: 80, y: 400, vx: 0, vy: 0, onGround: true },
         coins: [
           { x: 300, y: 410, got: false },
@@ -46,16 +49,16 @@
         const r = cv.getBoundingClientRect();
         game.lastClick = [Math.round(e.clientX - r.left), Math.round(e.clientY - r.top)];
       });
-      function step() {
+      function step(dt) {
         const p = game.player;
-        p.vx = (keys.ArrowRight ? 4 : 0) - (keys.ArrowLeft ? 4 : 0);
+        p.vx = (keys.ArrowRight ? 240 : 0) - (keys.ArrowLeft ? 240 : 0);
         if (keys[' '] && p.onGround) {
-          p.vy = -11;
+          p.vy = -660;
           p.onGround = false;
         }
-        p.vy += 0.5;
-        p.x += p.vx;
-        p.y += p.vy;
+        p.vy += 1800 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
         if (p.y >= 400) {
           p.y = 400;
           p.vy = 0;
@@ -69,8 +72,9 @@
             c.got = true;
             game.score++;
           }
-        if (params.get('bug') === 'throw' && game.frame === 30) undefinedFunction();
+        if (params.get('bug') === 'throw' && game.time > 0.3) undefinedFunction();
         game.frame++;
+        game.time += dt;
       }
       function draw() {
         g.fillStyle = '#1b1f2a';
@@ -90,15 +94,18 @@
         g.font = '20px sans-serif';
         g.fillText('Score ' + game.score, 16, 30);
       }
-      function loop() {
-        step();
+      let last;
+      function loop(now) {
+        const dt = last === undefined ? 0 : Math.min(1 / 15, (now - last) / 1000);
+        last = now;
+        step(dt);
         draw();
         requestAnimationFrame(loop);
       }
       const img = new Image();
       img.src = 'sprites/missing.png'; // a missing file, for the error report
       game.ready = true;
-      loop();
+      requestAnimationFrame(loop);
     </script>
   </body>
 </html>

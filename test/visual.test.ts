@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { trimOldImages, IMAGE_TRIMMED } from '../src/agent/context.js';
 import { LocalFiles } from '../src/browser/files.js';
@@ -171,7 +171,12 @@ describe('playtest files', () => {
       w('node_modules/x/d.playtest.json', t);
       w('bad.playtest.json', '{ nope');
       w('worse.playtest.json', { url: 'x', steps: [{ teleport: 1 }] });
-      const found = findPlaytests(ws.dir, []).map((p) => p.slice(ws.dir.length + 1));
+      const found = findPlaytests(ws.dir, []).map((p) =>
+        p
+          .slice(ws.dir.length + 1)
+          .split(sep)
+          .join('/'),
+      );
       expect(found).toEqual([
         'a.playtest.json',
         'bad.playtest.json',
@@ -269,7 +274,7 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
   it('opening a canvas game comes with a screenshot and its errors', async () => {
     const nav = await svc.navigate(await url());
     expect(nav.images).toHaveLength(1);
-    expect(nav.text).toMatch(/Screenshot attached \(1280×\d+\): a canvas or video covers \d+% of the window/);
+    expect(nav.text).toMatch(/Screenshot attached \(\d+×\d+\): a canvas or video covers \d+% of the window/);
     expect(nav.text).toContain('Page errors since the last action');
     expect(nav.errors).toEqual(['404 GET /test/fixtures/game/sprites/missing.png']);
   }, 60_000);
@@ -278,14 +283,19 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
     await svc.navigate(await url());
     await svc.press('ArrowRight');
     const tapped = (await state('game.player.x')) as number;
-    expect(tapped).toBeLessThan(90);
+    expect(tapped).toBeLessThan(100);
     const held = await svc.press('ArrowRight', 500);
     expect(held.text).toContain('Held ArrowRight for 500ms');
     expect(held.images).toHaveLength(1);
-    expect((await state('game.player.x')) as number).toBeGreaterThan(tapped + 60);
-    // The canvas is centred in a 1280-wide window: screenshot pixel 480 is the canvas's 320.
+    // 240 px/s for half a second; a slow machine runs fewer frames, not a shorter distance.
+    expect((await state('game.player.x')) as number).toBeGreaterThan(tapped + 80);
+    // A click at screenshot pixels lands at the same point of the page: the canvas is centred, so it sees the
+    // point less its left edge (the window's width, and so that edge, differs by system: a scrollbar, say).
+    const left = (await state(
+      'Math.round(document.getElementById("c").getBoundingClientRect().left)',
+    )) as number;
     await svc.click({ x: 480, y: 270 });
-    expect(await state('game.lastClick')).toEqual([320, 270]);
+    expect(await state('game.lastClick')).toEqual([480 - left, 270]);
     // A function body works as well as an expression.
     expect(await state('const n = game.coins.length; return n * 2')).toBe(6);
   }, 60_000);

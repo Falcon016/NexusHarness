@@ -15,7 +15,7 @@
     "ready": "window.game?.ready",
     "allowErrors": true,
     "steps": [
-      { "hold": "ArrowRight", "ms": 4500 },
+      { "hold": "ArrowRight", "ms": 6000 },
       { "expect": "game.player.x <= 930", "message": "the player stays inside the screen" }
     ]
   },

@@ -10,7 +10,7 @@
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import type { ImageData } from '../llm/types.js';
 import { looksLocal } from './files.js';
@@ -140,7 +140,8 @@ export async function runPlaytests(
   try {
     const files_ = svc.localFiles(opts.cwd, opts.check);
     for (const file of files) {
-      const rel = relative(opts.cwd, file) || basename(file);
+      // Forward slashes on every system: the report names files the way the project's docs and tests do.
+      const rel = (relative(opts.cwd, file) || basename(file)).split(sep).join('/');
       const parsed = readPlaytests(opts.check(file));
       if ('error' in parsed) {
         add({ file: rel, name: '(file)', ok: false, ms: 0, failures: [parsed.error], log: [], errors: [] });
