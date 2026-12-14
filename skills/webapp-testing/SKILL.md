@@ -27,10 +27,12 @@ page you actually loaded.
 When the `browser_*` tools are available:
 
 1. `browser_navigate` to the page.
-2. `browser_snapshot` to read the page: it lists the elements you can act on, with references. Prefer it to
-   screenshots; use `browser_screenshot` only when the look matters (layout, colours) and the model can see images.
-3. Act with `browser_click`, `browser_type`, `browser_select_option`, `browser_press_key`, then snapshot again
-   to see the result. Use `browser_wait` for something that loads, not fixed sleeps.
+2. `browser_snapshot` to read the page: it lists the elements you can act on, with references. Use
+   `browser_screenshot` when the look matters (layout, colours). A page drawn on a canvas comes with a screenshot
+   on every action; for games and animation, load the `game-dev` skill.
+3. Act with `browser_click`, `browser_type`, `browser_select_option`, `browser_press_key`; each returns the
+   updated page and any page errors since the last action (uncaught errors, console errors, files that failed
+   to load). Use `browser_wait` for something that loads, not fixed sleeps.
 4. Check each expectation explicitly: the text appears, the URL changed, the error message shows, the list has
    the new item.
 
@@ -57,7 +59,8 @@ Prefer role, label and text locators to CSS selectors. Run with `npx playwright 
 
 ## 4. When something fails
 
-- Read the dev server log and the browser console (errors there often explain a blank page).
+- Read the dev server log and the page errors in the tool results (they often explain a blank page);
+  `browser_evaluate` reads anything else from the page.
 - Find the network request that failed and its response.
 - Reproduce with the fewest steps, then load the `debugging` skill if the cause is not obvious.
 

@@ -4,6 +4,27 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **The agent can see and play games.** A page drawn on a canvas (a game, a chart, a video) has an empty
+  accessibility snapshot, so the agent used to act blind on it. Now:
+  - every browser action on such a page comes with a screenshot;
+  - every action reports the page's errors since the last one: uncaught errors with their line, `console.error`
+    and files that failed to load, each repeated error listed once with a count;
+  - `browser_click` clicks at screenshot pixels, and `browser_press_key` holds keys (`hold_ms`); a tap often moved
+    a game by one frame;
+  - `browser_play` runs timed steps in real time (keys held together, waits, clicks and drags, checks and waits
+    on JavaScript expressions) while Chrome records the screen. It returns one grid of labelled frames, so motion
+    and timing bugs are visible at about the cost of one screenshot;
+  - `browser_evaluate` reads the game's state.
+- **Playtests.** `*.playtest.json` files open a page, wait until it is ready, play steps and check expressions.
+  They fail on any page error. Each run uses a fresh headless browser. Run them with the `playtest` tool, with
+  `nexus playtest` (exit code 0 or 1), or as a `/goal` gate. A failed test comes back with frames of its run.
+- **`video_frames`** shows a video clip as one grid of frames spread over it (ffmpeg).
+- **Older screenshots leave the conversation in batches.** Once there are more than eight, the older ones are
+  replaced with a note and the three newest are kept. Six go at a time, so the server re-reads the conversation
+  once every six screenshots, not each time.
+- **A `game-dev` skill** for building games that work: a testable game state, the loop of change, playtest, play
+  and fix, and what to look for in the frames.
+- **A page in the project keeps its query string** (`browser_navigate("index.html?level=2")`).
 - **A tool call written as text no longer looks like the end of the turn.** A model that calls a tool it was not
   given (`browser_evaluate`, from another harness) gets the call back from the server as plain text, with no
   structured call, so the agent saw a finished reply and stopped until the user typed "continue". The agent now

@@ -87,6 +87,11 @@ port under a random path prefix, only while the browser is open. Every request i
 rules, so `denyPaths` such as `.env` still apply, and nothing outside the project folder is served. Only GET and HEAD
 are answered, and files are never cached.
 
+Page errors reported to the agent (uncaught errors, console errors, failed loads) and values from
+`browser_evaluate` are page content, wrapped as untrusted data like snapshots. `browser_evaluate` and `browser_play`
+are browser actions: they follow the approval mode as clicks do. Playtests run in a separate headless browser with
+a fresh, temporary profile, so they never see your browser profile's logins.
+
 Screenshots from `browser_screenshot` are also saved to `<temp>/nexusharness/screenshots/`. The folder is created
 readable only by you (`0700`, files `0600`), because the temporary folder is shared on a multi-user machine. It keeps
 the newest 50.

@@ -53,7 +53,13 @@ It has **no default model**: you pick one, and the harness reads that model's re
   step and can take over with `/browser takeover`. Pages are read as accessibility
   snapshots with element refs; everything from the page is wrapped as untrusted data; host allow/block lists are
   enforced on _every_ navigation, including link clicks. Pages the agent builds in the project open from a private
-  local address (`browser_navigate("index.html")`), with their scripts and WebGL working.
+  local address (`browser_navigate("index.html")`), with their scripts and WebGL working. Pages drawn on a canvas
+  come with a screenshot on every action, every action reports the page's errors, and `browser_play` plays a game in
+  real time (held keys, clicks at a point) and returns the recording as one grid of frames.
+- **Game development it can check on its own.** Playtests (`*.playtest.json`) open the game, play timed steps and
+  check its state; `nexus playtest` runs them as a `/goal` gate, and a failed one comes back with frames of what
+  went wrong. `video_frames` looks at video clips. The `game-dev` skill has the method.
+  [Details](docs/game-testing.md).
 - **Collaborative swarms that behave like normal sessions.** `/swarm trio` starts several agents in one shared channel.
   They message each other, hand off work and share notes; you watch live and can interject (`@builder use the new API`).
   Each member has its own persistent conversation with the same compaction and resume as the main agent, and a whole

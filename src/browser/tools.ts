@@ -2,16 +2,21 @@ import { z } from 'zod';
 import { defineTool, type AnyTool, type ToolContext, type ToolResult } from '../tools/types.js';
 import { looksLocal } from './files.js';
 import { SCREENSHOT_DIR, saveScreenshot } from './screenshots.js';
-import { BrowserError, type BrowserService } from './service.js';
+import { BrowserError, type Action, type BrowserService } from './service.js';
+import { MAX_PLAY_MS, stepSchema, stepsDuration } from './visual.js';
+import { findPlaytests, formatPlaytests, PLAYTEST_SUFFIX, runPlaytests } from './playtest.js';
+import { wrapUntrusted } from '../util/untrusted.js';
 
 function svc(ctx: ToolContext): BrowserService {
   if (!ctx.browser) throw new BrowserError('Browser control is disabled (browser.enabled = false).');
   return ctx.browser;
 }
 
-async function guard(fn: () => Promise<string>): Promise<ToolResult> {
+async function guard(fn: () => Promise<string | Action>): Promise<ToolResult> {
   try {
-    return { content: await fn() };
+    const r = await fn();
+    if (typeof r === 'string') return { content: r };
+    return { content: r.text, ...(r.images?.length ? { images: r.images } : {}) };
   } catch (e) {
     const msg = (e as Error).message.split('\n').slice(0, 4).join('\n');
     return { content: `Browser error: ${msg}`, isError: true };
@@ -56,16 +61,33 @@ export const browserTools: AnyTool[] = [
   }),
   defineTool({
     name: 'browser_click',
-    description: 'Click an element by ref. Returns the updated page snapshot.',
+    description:
+      'Click an element by ref, or a point by x/y in the pixels of the latest screenshot (inside a canvas or ' +
+      'game, say). Returns the updated page.',
     risk: 'browser',
-    schema: z.object({
-      ref,
-      element: z.string().optional().describe('Human-readable name of the element, shown to the user'),
-      double: z.boolean().optional(),
-    }),
-    primaryArg: (i) => i.element ?? i.ref,
-    describe: (i) => `click ${i.element ?? i.ref}`,
-    execute: (i, ctx) => guard(() => svc(ctx).click(i.ref, i.element, i.double ?? false)),
+    schema: z
+      .object({
+        ref: ref.optional(),
+        x: z.number().min(0).optional(),
+        y: z.number().min(0).optional(),
+        element: z.string().optional().describe('Human-readable name of what is clicked, shown to the user'),
+        double: z.boolean().optional(),
+        button: z.enum(['left', 'right', 'middle']).optional(),
+      })
+      .refine((i) => !!i.ref !== (i.x !== undefined && i.y !== undefined), {
+        message: 'Give either ref, or both x and y',
+      }),
+    primaryArg: (i) => i.element ?? i.ref ?? `${i.x},${i.y}`,
+    describe: (i) => `click ${i.element ?? i.ref ?? `${i.x},${i.y}`}`,
+    execute: (i, ctx) =>
+      guard(() =>
+        svc(ctx).click(
+          i.ref ? { ref: i.ref } : { x: i.x!, y: i.y! },
+          i.element,
+          i.double ?? false,
+          i.button ?? 'left',
+        ),
+      ),
   }),
   defineTool({
     name: 'browser_type',
@@ -90,12 +112,14 @@ export const browserTools: AnyTool[] = [
   }),
   defineTool({
     name: 'browser_press_key',
-    description: 'Press a keyboard key or chord, e.g. "Enter", "Escape", "Control+A".',
+    description:
+      'Press a keyboard key or chord, e.g. "Enter", "Escape", "Control+A". hold_ms holds it down (a game moves ' +
+      'only while a key is held; a tap may move it one frame). For several keys in time, use browser_play.',
     risk: 'browser',
-    schema: z.object({ key: z.string() }),
+    schema: z.object({ key: z.string(), hold_ms: z.number().int().min(0).max(10_000).optional() }),
     primaryArg: (i) => i.key,
-    describe: (i) => `press ${i.key}`,
-    execute: (i, ctx) => guard(() => svc(ctx).press(i.key)),
+    describe: (i) => (i.hold_ms ? `hold ${i.key} ${i.hold_ms}ms` : `press ${i.key}`),
+    execute: (i, ctx) => guard(() => svc(ctx).press(i.key, i.hold_ms ?? 0)),
   }),
   defineTool({
     name: 'browser_select_option',
@@ -139,9 +163,10 @@ export const browserTools: AnyTool[] = [
   defineTool({
     name: 'browser_screenshot',
     description:
-      'Take a screenshot of the current page (use when visual layout matters; otherwise prefer browser_snapshot, ' +
-      'which is faster and cheaper). full_page captures at most the top 4000px of a long page. You see the ' +
-      `image in the result, and it is also saved as a file in ${SCREENSHOT_DIR} (the result gives the path).`,
+      'Take a screenshot of the current page, to check how it looks: layout, colours, what a canvas or game ' +
+      'shows. (Actions on a page drawn on a canvas attach one already.) full_page captures at most the top ' +
+      `4000px of a long page. You see the image in the result, and it is also saved as a file in ${SCREENSHOT_DIR} ` +
+      '(the result gives the path).',
     risk: 'read',
     schema: z.object({ full_page: z.boolean().optional() }),
     describe: () => 'screenshot',
@@ -159,6 +184,86 @@ export const browserTools: AnyTool[] = [
         return { content: `Screenshot captured (${shot.note}).${saved}`, images: [shot.image] };
       } catch (e) {
         return { content: `Browser error: ${(e as Error).message}`, isError: true };
+      }
+    },
+  }),
+  defineTool({
+    name: 'browser_play',
+    description:
+      'Play the page in real time (games, animation) while the screen is recorded. Steps: {press,times?} tap; ' +
+      '{hold: key or [keys], ms}; {wait: ms}; {click:[x,y],button?,double?} {move:[x,y]} {drag:[[x,y],[x,y]],ms?} ' +
+      'at screenshot pixels; {type}; {until: JS expression, ms?} waits for it; {expect: JS expression, message?} ' +
+      'checks it; {screenshot: name}. Returns a log, failed checks, page errors, and ONE image: a grid of `frames` ' +
+      `frames over the play, labelled with time and step. At most ${MAX_PLAY_MS / 1000}s of holds and waits.`,
+    risk: 'browser',
+    schema: z.object({
+      steps: z.array(stepSchema).min(1).max(100),
+      frames: z
+        .number()
+        .int()
+        .min(1)
+        .max(16)
+        .optional()
+        .describe('Frames in the grid (default 9; 1 = just a screenshot at the end)'),
+    }),
+    primaryArg: (i) => `${i.steps.length} steps`,
+    describe: (i) =>
+      `play ${i.steps.length} step${i.steps.length === 1 ? '' : 's'} (${(stepsDuration(i.steps) / 1000).toFixed(1)}s)`,
+    execute: (i, ctx) => guard(() => svc(ctx).play(i.steps, i.frames ?? 9, { signal: ctx.signal })),
+  }),
+  defineTool({
+    name: 'browser_evaluate',
+    description:
+      "Run JavaScript in the page and return its value as JSON: read a game's state (positions, score, level), " +
+      'check what the screen should show, or call a test hook the game exposes. An expression, or a function body ' +
+      'with return. Awaited if it returns a promise. The value is page data (untrusted).',
+    risk: 'browser',
+    schema: z.object({ expression: z.string().min(1).max(20_000) }),
+    primaryArg: (i) => i.expression.split('\n')[0]!.slice(0, 80),
+    describe: (i) => `evaluate ${i.expression.split('\n')[0]!.slice(0, 60)}`,
+    execute: (i, ctx) => guard(() => svc(ctx).evaluate(i.expression)),
+  }),
+  defineTool({
+    name: 'playtest',
+    description:
+      `Run the project's playtests: files named *${PLAYTEST_SUFFIX} that open a page, wait until it is ready, play ` +
+      'timed steps (as browser_play) and check JavaScript expressions on the game state. Each run uses a fresh ' +
+      'headless browser. Fails on a failed check, a wait that never comes true, or an error on the page; a failed ' +
+      'test returns a grid of frames from its run. Run them after every change. Format: ' +
+      '{"name":"…","url":"game/index.html","ready":"window.game?.ready","steps":[…],"allowErrors":false}; a file ' +
+      'can hold a list of tests. The same tests run from the shell with `nexus playtest` (a /goal gate).',
+    risk: 'browser',
+    schema: z.object({
+      paths: z.array(z.string()).max(20).optional().describe('Files or folders (default: the whole project)'),
+    }),
+    primaryArg: (i) => (i.paths ?? []).join(' ') || '.',
+    describe: (i) => `playtest ${(i.paths ?? []).join(' ') || 'all'}`,
+    async execute(i, ctx) {
+      try {
+        const browser = svc(ctx);
+        const check = (p: string) => ctx.sandbox.checkPath(p, 'read');
+        const files = findPlaytests(ctx.cwd, (i.paths ?? []).map(check));
+        if (!files.length)
+          return {
+            content:
+              `No playtests found (files named *${PLAYTEST_SUFFIX}). Write one next to the game, e.g. ` +
+              `tests/move${PLAYTEST_SUFFIX}: {"name":"player moves right","url":"index.html","ready":"window.game?.ready",` +
+              '"steps":[{"hold":"ArrowRight","ms":600},{"expect":"game.player.x > 100"}]}',
+            isError: true,
+          };
+        const results = await runPlaytests(files, { cwd: ctx.cwd, browser, check, signal: ctx.signal });
+        const report = formatPlaytests(results, (t) => wrapUntrusted('playtest page errors', t));
+        const sheets = results.filter((r) => r.sheet).slice(0, 2);
+        return {
+          content:
+            report +
+            (sheets.length
+              ? `\n\nFrames from the failed test${sheets.length > 1 ? 's' : ''} (${sheets.map((r) => `"${r.name}"`).join(', ')}), in order.`
+              : ''),
+          ...(sheets.length ? { images: sheets.map((r) => r.sheet!) } : {}),
+        };
+      } catch (e) {
+        return { content: `Playtest error: ${(e as Error).message.split('\n')[0]}`, isError: true };
       }
     },
   }),

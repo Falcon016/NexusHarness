@@ -1,0 +1,28 @@
+[
+  {
+    "name": "the player runs right",
+    "url": "test/fixtures/game/index.html",
+    "ready": "window.game?.ready",
+    "allowErrors": true,
+    "steps": [
+      { "hold": "ArrowRight", "ms": 500 },
+      { "expect": "game.player.x > 80", "message": "holding Right moves the player" }
+    ]
+  },
+  {
+    "name": "the right wall stops the player",
+    "url": "test/fixtures/game/index.html?bug=wall",
+    "ready": "window.game?.ready",
+    "allowErrors": true,
+    "steps": [
+      { "hold": "ArrowRight", "ms": 4500 },
+      { "expect": "game.player.x <= 930", "message": "the player stays inside the screen" }
+    ]
+  },
+  {
+    "name": "no errors while playing",
+    "url": "test/fixtures/game/index.html?bug=throw",
+    "ready": "window.game?.ready",
+    "steps": [{ "wait": 800 }]
+  }
+]

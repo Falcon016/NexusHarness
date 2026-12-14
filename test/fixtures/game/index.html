@@ -1,0 +1,104 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Hop</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #1b1f2a;
+        height: 100%;
+      }
+      canvas {
+        display: block;
+        margin: 0 auto;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c" width="960" height="540"></canvas>
+    <script>
+      // A tiny platformer for the harness's tests: arrows move, Space jumps, coins score. `game` is its test hook.
+      const cv = document.getElementById('c'),
+        g = cv.getContext('2d');
+      const keys = {};
+      addEventListener('keydown', (e) => {
+        keys[e.key] = true;
+        if (e.key === ' ') e.preventDefault();
+      });
+      addEventListener('keyup', (e) => {
+        keys[e.key] = false;
+      });
+      const params = new URLSearchParams(location.search);
+      window.game = {
+        ready: false,
+        score: 0,
+        frame: 0,
+        player: { x: 80, y: 400, vx: 0, vy: 0, onGround: true },
+        coins: [
+          { x: 300, y: 410, got: false },
+          { x: 520, y: 330, got: false },
+          { x: 760, y: 410, got: false },
+        ],
+      };
+      cv.addEventListener('click', (e) => {
+        const r = cv.getBoundingClientRect();
+        game.lastClick = [Math.round(e.clientX - r.left), Math.round(e.clientY - r.top)];
+      });
+      function step() {
+        const p = game.player;
+        p.vx = (keys.ArrowRight ? 4 : 0) - (keys.ArrowLeft ? 4 : 0);
+        if (keys[' '] && p.onGround) {
+          p.vy = -11;
+          p.onGround = false;
+        }
+        p.vy += 0.5;
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.y >= 400) {
+          p.y = 400;
+          p.vy = 0;
+          p.onGround = true;
+        }
+        // A deliberate bug when asked for (?bug=wall): the right wall lets the player through.
+        const wall = params.get('bug') === 'wall' ? 2000 : 930;
+        p.x = Math.max(0, Math.min(wall, p.x));
+        for (const c of game.coins)
+          if (!c.got && Math.abs(c.x - p.x) < 24 && Math.abs(c.y - p.y) < 30) {
+            c.got = true;
+            game.score++;
+          }
+        if (params.get('bug') === 'throw' && game.frame === 30) undefinedFunction();
+        game.frame++;
+      }
+      function draw() {
+        g.fillStyle = '#1b1f2a';
+        g.fillRect(0, 0, 960, 540);
+        g.fillStyle = '#3b4252';
+        g.fillRect(0, 430, 960, 110);
+        for (const c of game.coins)
+          if (!c.got) {
+            g.fillStyle = '#f5c542';
+            g.beginPath();
+            g.arc(c.x, c.y, 10, 0, 7);
+            g.fill();
+          }
+        g.fillStyle = '#4fc3f7';
+        g.fillRect(game.player.x - 15, game.player.y - 30, 30, 30);
+        g.fillStyle = '#fff';
+        g.font = '20px sans-serif';
+        g.fillText('Score ' + game.score, 16, 30);
+      }
+      function loop() {
+        step();
+        draw();
+        requestAnimationFrame(loop);
+      }
+      const img = new Image();
+      img.src = 'sprites/missing.png'; // a missing file, for the error report
+      game.ready = true;
+      loop();
+    </script>
+  </body>
+</html>

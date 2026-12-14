@@ -77,8 +77,10 @@ export class LocalFiles {
 
   /** The browser address for a local file, starting the server if it is not running. */
   async urlFor(target: string): Promise<string> {
-    let path = /^file:/i.test(target) ? fileURLToPath(target.split(/[?#]/)[0]!) : target;
-    const suffix = /^file:/i.test(target) ? (/[?#].*$/.exec(target)?.[0] ?? '') : '';
+    // A query or fragment stays on the address (a game's ?level=2), and is not part of the file's name.
+    const suffix = /[?#].*$/.exec(target)?.[0] ?? '';
+    const bare = target.slice(0, target.length - suffix.length);
+    let path = /^file:/i.test(bare) ? fileURLToPath(bare) : bare;
     path = isAbsolute(path) ? resolve(path) : resolve(this.root, path);
     const real = this.check(path);
     const rel = relative(this.root, real);
@@ -87,6 +89,11 @@ export class LocalFiles {
     const base = await this.start();
     const url = `${base}/${rel.split(sep).map(encodeURIComponent).join('/')}`;
     return isDir(real) && !url.endsWith('/') ? `${url}/${suffix}` : `${url}${suffix}`;
+  }
+
+  /** Text with this server's addresses turned into project paths: ".../PREFIX/game/main.js" → "/game/main.js". */
+  unprefix(text: string): string {
+    return text.replaceAll(`/${this.prefix}/`, '/');
   }
 
   /** Whether a URL is one this server handed out. */
