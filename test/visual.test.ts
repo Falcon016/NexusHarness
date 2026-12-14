@@ -315,7 +315,7 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
   }, 60_000);
 
   it('playtests run in a browser of their own and report what failed, with frames', async () => {
-    const results = await runPlaytests([join(ROOT, 'test/fixtures/game/tests/hop.playtest.json')], {
+    const results = await runPlaytests([join(ROOT, 'test/fixtures/game/tests/hop.fixture.json')], {
       cwd: ROOT,
       browser: svc,
       check: (p) => p,
@@ -336,9 +336,7 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
     ]);
     const report = formatPlaytests(results);
     expect(report).toMatch(/^Playtests: 2 failed, 1 passed/);
-    expect(report).toContain(
-      '✗ test/fixtures/game/tests/hop.playtest.json › the right wall stops the player',
-    );
+    expect(report).toContain('✗ test/fixtures/game/tests/hop.fixture.json › the right wall stops the player');
   }, 120_000);
 
   it('the playtest tool runs them and shows the failed runs', async () => {
@@ -349,7 +347,7 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
       sandbox: new GuardSandbox({ cwd: ROOT }),
       signal: new AbortController().signal,
     } as unknown as ToolContext;
-    const r = await tool.execute({ paths: ['test/fixtures/game/tests'] } as never, ctx);
+    const r = await tool.execute({ paths: ['test/fixtures/game/tests/hop.fixture.json'] } as never, ctx);
     expect(r.content).toMatch(/^Playtests: 2 failed, 1 passed/);
     expect(r.content).toContain('<untrusted_content source="playtest page errors">');
     expect(r.images).toHaveLength(2);
