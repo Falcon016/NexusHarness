@@ -8,7 +8,8 @@ should come from a playtest that passed or frames you looked at.
 
 ## 1. Make it testable from the start
 
-- Expose the state on `window.game`: a `ready` flag, the player (position, velocity, health), score, level,
+- Expose the state on `window.game`: a `ready` flag (set once the first frame has run, not when the script
+  loads: input sent before the loop starts is lost), the player (position, velocity, health), score, level,
   game state (`'menu' | 'playing' | 'over'`), and counts of enemies or objects. Tests read this, not pixels.
 - Keep `update(dt)` apart from `draw()`, with a fixed time step (or `dt` clamped to ~1/30 s): a headless browser
   can run slower than a screen, and physics must not change with the frame rate.
@@ -20,9 +21,10 @@ should come from a playtest that passed or frames you looked at.
 
 1. Write or change the code.
 2. Run `playtest`. Read every failure and every page error: a 404 is a missing file, an `Uncaught` line names
-   the function and line.
+   the function and line. While fixing a failure, rerun with `failed: true` (just the tests that failed).
 3. Open the game with `browser_navigate` (a screenshot comes with it) and play the new part with `browser_play`.
-4. Fix, and go back to 1. Before saying it works: all playtests pass and you have looked at a recorded play.
+4. Fix, and go back to 1. Before saying it works: all playtests pass in a full run (not just the failed ones), and
+   you have looked at a recorded play.
 
 ## 3. Playing it
 

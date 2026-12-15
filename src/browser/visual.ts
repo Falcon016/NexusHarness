@@ -225,7 +225,12 @@ export class Recorder {
   private t0 = Date.now();
   private constructor(private cdp: CDPSession) {}
 
-  static async start(page: Page, maxWidth: number, maxHeight: number): Promise<Recorder> {
+  static async start(
+    page: Page,
+    maxWidth: number,
+    maxHeight: number,
+    opts: { everyNthFrame?: number; quality?: number } = {},
+  ): Promise<Recorder> {
     const cdp = await page.context().newCDPSession(page);
     const r = new Recorder(cdp);
     cdp.on('Page.screencastFrame', (f: { data: string; sessionId: number }) => {
@@ -236,10 +241,10 @@ export class Recorder {
     });
     await cdp.send('Page.startScreencast', {
       format: 'jpeg',
-      quality: 70,
+      quality: opts.quality ?? 70,
       maxWidth,
       maxHeight,
-      everyNthFrame: 1,
+      everyNthFrame: opts.everyNthFrame ?? 1,
     });
     return r;
   }

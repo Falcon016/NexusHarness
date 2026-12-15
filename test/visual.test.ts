@@ -1,10 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { trimOldImages, IMAGE_TRIMMED } from '../src/agent/context.js';
 import { LocalFiles } from '../src/browser/files.js';
-import { findPlaytests, formatPlaytests, readPlaytests, runPlaytests } from '../src/browser/playtest.js';
+import {
+  closePlaytestPools,
+  findPlaytests,
+  formatPlaytests,
+  PlaytestPool,
+  readPlaytests,
+  runPlaytests,
+  workersFor,
+} from '../src/browser/playtest.js';
 import { BrowserService } from '../src/browser/service.js';
 import { browserTools } from '../src/browser/tools.js';
 import {
@@ -267,6 +275,7 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
     url = (q = '') => files.urlFor(`${GAME}${q}`);
   });
   afterAll(async () => {
+    await closePlaytestPools(); // the playtest tool's, kept warm between its runs
     await svc?.close();
     ws?.cleanup();
   });
@@ -305,7 +314,7 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
     const r = await svc.play(
       [
         { until: 'game.ready' },
-        { hold: 'ArrowRight', ms: 600 },
+        { hold: 'ArrowRight', ms: 1000 },
         { hold: ['ArrowRight', 'Space'], ms: 300 },
         { expect: 'game.player.x > 80', message: 'moves right' },
         { expect: 'game.score >= 3', message: 'all coins' },
@@ -325,11 +334,13 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
   }, 60_000);
 
   it('playtests run in a browser of their own and report what failed, with frames', async () => {
+    const pool = new PlaytestPool(svc, 1);
     const results = await runPlaytests([join(ROOT, 'test/fixtures/game/tests/hop.fixture.json')], {
       cwd: ROOT,
-      browser: svc,
+      pool,
       check: (p) => p,
     });
+    await pool.close();
     expect(results.map((r) => [r.name, r.ok])).toEqual([
       ['the player runs right', true],
       ['the right wall stops the player', false],
@@ -361,5 +372,131 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
     expect(r.content).toMatch(/^Playtests: 2 failed, 1 passed/);
     expect(r.content).toContain('<untrusted_content source="playtest page errors">');
     expect(r.images).toHaveLength(2);
-  }, 120_000);
+    expect(r.content).toMatch(/\(\d+\.\ds; the tests' own holds and waits: \d+\.\ds/);
+    // While fixing: only what failed last time, then a reminder to run them all.
+    const again = await tool.execute(
+      { paths: ['test/fixtures/game/tests/hop.fixture.json'], failed: true } as never,
+      ctx,
+    );
+    expect(again.content).toMatch(/^Playtests: 2 failed, 0 passed/);
+    const one = await tool.execute(
+      { paths: ['test/fixtures/game/tests/hop.fixture.json'], only: 'RUNS right' } as never,
+      ctx,
+    );
+    expect(one.content).toMatch(/^Playtests: all 1 passed/);
+    const none = await tool.execute(
+      { paths: ['test/fixtures/game/tests/hop.fixture.json'], only: 'nothing like it' } as never,
+      ctx,
+    );
+    expect(none).toEqual({ content: 'No playtest matched "nothing like it".', isError: true });
+  }, 180_000);
+
+  describe('the playtest pool', () => {
+    let dir: ReturnType<typeof tmpWorkspace>;
+    const write = (name: string, tests: unknown[]) => {
+      const p = join(dir.dir, name);
+      writeFileSync(p, JSON.stringify(tests));
+      return p;
+    };
+    const test = (name: string, steps: unknown[], extra: Record<string, unknown> = {}) => ({
+      name,
+      url: GAME,
+      ready: 'window.game?.ready',
+      allowErrors: true,
+      steps,
+      ...extra,
+    });
+    beforeAll(() => (dir = tmpWorkspace()));
+    afterAll(() => dir.cleanup());
+
+    it('gives every test a clean context, keeps its browser between runs, and pictures only failures', async () => {
+      const file = write('clean.playtest.json', [
+        test('saves', [{ expect: "(localStorage.setItem('best', '9'), true)" }]),
+        test('sees nothing saved', [{ expect: "localStorage.getItem('best') === null" }]),
+      ]);
+      const pool = new PlaytestPool(svc, 1);
+      try {
+        const first = await runPlaytests([file], { cwd: ROOT, pool, check: (p) => p });
+        expect(first.map((r) => [r.name, r.ok, r.sheet])).toEqual([
+          ['saves', true, undefined],
+          ['sees nothing saved', true, undefined],
+        ]);
+        const lane = pool.lane(0);
+        expect(lane.isOpen).toBe(true); // still running after the run: the next one starts warm
+        // …with no page open: the last game isn't left animating while the browser waits for the next run.
+        expect((lane as unknown as { context?: unknown }).context).toBeUndefined();
+        const second = await runPlaytests([file], { cwd: ROOT, pool, check: (p) => p });
+        expect(second.every((r) => r.ok)).toBe(true);
+        expect(pool.lane(0)).toBe(lane);
+      } finally {
+        await pool.close();
+      }
+      expect(pool.lane(0).isOpen).toBe(false);
+    }, 120_000);
+
+    it('runs tests side by side and reports them in file order', async () => {
+      const file = write('side.playtest.json', [
+        test('long', [{ wait: 1500 }]),
+        test('short a', [{ wait: 200 }]),
+        test('short b', [{ wait: 200 }]),
+        test('fails', [{ expect: 'game.score === 99' }]),
+      ]);
+      const pool = new PlaytestPool(svc, 2);
+      const finished: string[] = [];
+      try {
+        const started = Date.now();
+        const r = await runPlaytests([file], {
+          cwd: ROOT,
+          pool,
+          check: (p) => p,
+          onResult: (x) => finished.push(x.name),
+        });
+        const took = Date.now() - started;
+        expect(r.map((x) => x.name)).toEqual(['long', 'short a', 'short b', 'fails']);
+        expect(finished).toHaveLength(4);
+        // Side by side: the run took less than its tests one after another (however slow the machine).
+        expect(took).toBeLessThan(r.reduce((a, x) => a + x.ms, 0));
+        expect(r[3]!.sheet).toBeDefined();
+        expect(pool.lastFailed).toEqual(new Set([`${relative(ROOT, file).split(sep).join('/')} › fails`]));
+      } finally {
+        await pool.close();
+      }
+    }, 120_000);
+
+    it('a page that is never ready fails its other tests at once, with the reason', async () => {
+      const file = write('ready.playtest.json', [
+        test('one', [{ wait: 10 }], { ready: 'window.renamedHook?.ready', readyMs: 800 }),
+        test('two', [{ wait: 10 }], { ready: 'window.renamedHook?.ready', readyMs: 800 }),
+        test('other page', [{ wait: 10 }]),
+      ]);
+      const pool = new PlaytestPool(svc, 1);
+      try {
+        const r = await runPlaytests([file], { cwd: ROOT, pool, check: (p) => p });
+        expect(r[0]!.failures).toEqual(['until window.renamedHook?.ready: still false after 800ms']);
+        expect(r[1]!).toMatchObject({
+          ms: 0,
+          failures: [expect.stringMatching(/^not run: the page was never ready in "one"/)],
+        });
+        expect(r[2]!.ok).toBe(true);
+      } finally {
+        await pool.close();
+      }
+    }, 120_000);
+  });
+});
+
+describe('playtest workers', () => {
+  it("follow the setting, or the machine's cores", () => {
+    expect(workersFor(4)).toBe(4);
+    expect(workersFor(20)).toBe(8);
+    expect([1, 2, 3]).toContain(workersFor(0));
+  });
+
+  it('only an ephemeral browser starts fresh contexts', async () => {
+    const plain = new BrowserService(
+      { enabled: true, channel: 'chrome', headless: true, allowedHosts: [], blockedHosts: [] },
+      '/tmp/x',
+    );
+    await expect(plain.freshContext()).rejects.toThrow(/Only an ephemeral browser/);
+  });
 });

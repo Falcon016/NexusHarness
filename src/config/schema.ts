@@ -214,6 +214,11 @@ export const configSchema = z.object({
       /** Navigation allow-list (host globs). Empty means any host, subject to approval rules. */
       allowedHosts: z.array(z.string()).default([]),
       blockedHosts: z.array(z.string()).default([]),
+      /**
+       * Playtests run side by side, each in a headless browser of its own: how many at once. 0 picks by the
+       * machine's cores (1 up to 3 cores, 2 up to 7, 3 from 8). See docs/game-testing.md.
+       */
+      playtestWorkers: z.number().int().min(0).max(8).default(0),
     })
     .default({
       enabled: true,
@@ -222,6 +227,7 @@ export const configSchema = z.object({
       autoInstall: true,
       allowedHosts: [],
       blockedHosts: [],
+      playtestWorkers: 0,
     }),
 
   /**
