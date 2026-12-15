@@ -37,10 +37,11 @@
     "ready": "window.game?.ready",
     "steps": [
       {
-        "press": "Space"
+        "hold": "Space",
+        "ms": 250
       },
       {
-        "wait": 400
+        "wait": 300
       }
     ]
   }
