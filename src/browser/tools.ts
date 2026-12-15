@@ -4,7 +4,26 @@ import { looksLocal } from './files.js';
 import { SCREENSHOT_DIR, saveScreenshot } from './screenshots.js';
 import { BrowserError, type Action, type BrowserService } from './service.js';
 import { MAX_PLAY_MS, stepSchema, stepsDuration } from './visual.js';
-import { findPlaytests, formatPlaytests, PLAYTEST_SUFFIX, runPlaytests } from './playtest.js';
+import {
+  findPlaytests,
+  formatPlaytests,
+  PLAYTEST_SUFFIX,
+  PlaytestPool,
+  runPlaytests,
+  testKey,
+  workersFor,
+} from './playtest.js';
+
+/** One pool of playtest browsers per browser service, kept warm between runs (see PlaytestPool). */
+const playtestPools = new WeakMap<BrowserService, PlaytestPool>();
+const poolFor = (b: BrowserService) => {
+  let p = playtestPools.get(b);
+  if (!p) {
+    p = new PlaytestPool(b, workersFor(b.playtestWorkers));
+    playtestPools.set(b, p);
+  }
+  return p;
+};
 import { wrapUntrusted } from '../util/untrusted.js';
 
 function svc(ctx: ToolContext): BrowserService {
@@ -227,17 +246,21 @@ export const browserTools: AnyTool[] = [
     name: 'playtest',
     description:
       `Run the project's playtests: files named *${PLAYTEST_SUFFIX} that open a page, wait until it is ready, play ` +
-      'timed steps (as browser_play) and check JavaScript expressions on the game state. Each run uses a fresh ' +
-      'headless browser. Fails on a failed check, a wait that never comes true, or an error on the page; a failed ' +
-      'test returns a grid of frames from its run. Run them after every change. Format: ' +
+      'timed steps (as browser_play) and check JavaScript expressions on the game state. Each test gets a clean ' +
+      'headless browser context; tests run side by side. Fails on a failed check, a wait that never comes true, ' +
+      'or an error on the page; a failed test returns a grid of frames from its run. While fixing, `failed: true` ' +
+      'runs just the tests that failed last time; run them all before calling the work done. Format: ' +
       '{"name":"…","url":"game/index.html","ready":"window.game?.ready","steps":[…],"allowErrors":false}; a file ' +
       'can hold a list of tests. The same tests run from the shell with `nexus playtest` (a /goal gate).',
     risk: 'browser',
     schema: z.object({
       paths: z.array(z.string()).max(20).optional().describe('Files or folders (default: the whole project)'),
+      failed: z.boolean().optional().describe('Only the tests that failed in the last run'),
+      only: z.string().min(1).optional().describe('Only tests whose name contains this'),
     }),
     primaryArg: (i) => (i.paths ?? []).join(' ') || '.',
-    describe: (i) => `playtest ${(i.paths ?? []).join(' ') || 'all'}`,
+    describe: (i) =>
+      `playtest ${(i.paths ?? []).join(' ') || 'all'}${i.failed ? ' (failed ones)' : ''}${i.only ? ` "${i.only}"` : ''}`,
     async execute(i, ctx) {
       try {
         const browser = svc(ctx);
@@ -251,8 +274,35 @@ export const browserTools: AnyTool[] = [
               '"steps":[{"hold":"ArrowRight","ms":600},{"expect":"game.player.x > 100"}]}',
             isError: true,
           };
-        const results = await runPlaytests(files, { cwd: ctx.cwd, browser, check, signal: ctx.signal });
-        const report = formatPlaytests(results, (t) => wrapUntrusted('playtest page errors', t));
+        const pool = poolFor(browser);
+        const last = new Set(pool.lastFailed);
+        const rerun = i.failed && last.size > 0;
+        const needle = i.only?.toLowerCase();
+        const started = Date.now();
+        const results = await runPlaytests(files, {
+          cwd: ctx.cwd,
+          pool,
+          check,
+          signal: ctx.signal,
+          ...(rerun || needle
+            ? {
+                only: (file: string, name: string) =>
+                  (!rerun || last.has(testKey(file, name))) &&
+                  (!needle || name.toLowerCase().includes(needle)),
+              }
+            : {}),
+        });
+        if (!results.length)
+          return { content: `No playtest matched${needle ? ` "${i.only}"` : ''}.`, isError: true };
+        const report =
+          (i.failed && !last.size ? 'No test failed in the last run, so all of them ran.\n' : '') +
+          formatPlaytests(results, (t) => wrapUntrusted('playtest page errors', t), {
+            wallMs: Date.now() - started,
+            workers: pool.workers,
+          }) +
+          (rerun && results.every((r) => r.ok)
+            ? '\nThe tests that failed now pass. Run all the playtests before calling the work done.'
+            : '');
         const sheets = results.filter((r) => r.sheet).slice(0, 2);
         return {
           content:

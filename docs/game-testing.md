@@ -84,15 +84,38 @@ again after every change. A file holds one test, a list of them, or `{"tests": [
 | `steps`       | As `browser_play`'s; the test stops at the first failed `expect` or `until`                |
 | `allowErrors` | Errors on the page fail the test unless this is `true`                                     |
 
-Each run starts a **headless browser of its own with a fresh profile**, so nothing saved earlier (a high score in
-`localStorage`, a login) changes the result, and no window opens. A failed test comes back with the grid of frames
-from its run.
+**Every test gets a clean browser context** in a headless browser of its own: no storage, cookies or cache from
+another test, an earlier run or your own browsing (a high score in `localStorage`, a login), and no window opens. A
+failed test comes back with the grid of frames from its run.
+
+### How they stay fast
+
+A session runs the playtests dozens of times, so:
+
+- **The browsers stay running between runs.** Starting Chrome takes seconds (more on an older laptop); a clean
+  context takes milliseconds. They close after five idle minutes, and when NexusHarness exits.
+- **Tests run side by side**, each in its own browser, when the machine has the cores: one at a time up to 3
+  cores, two up to 7, three from 8. Set `browser.playtestWorkers` (or `--workers`) to choose. Holds and waits are
+  real time and usually most of a run, so this is where most of the time goes. A game that moves in pixels per
+  second gives the same results either way; one that moves a fixed amount per frame doesn't.
+- **A passing test costs only its steps.** There's no screenshot when the page opens, and no final capture or
+  frame grid unless the test fails. The recording is lighter (every second frame, at the grid's size).
+- **A page that never gets ready fails fast.** When one test's `ready` check times out, the other tests on the same
+  page with the same check fail at once with the same reason, instead of each waiting out its own timeout.
+- **While fixing, rerun only what failed.** The `playtest` tool's `failed: true` runs just the tests that failed
+  last time; `only: "jump"` runs the tests whose name contains the text. Run them all before calling the work
+  done.
+
+The report's first line says how long the run took and how much of that was the tests' own holds and waits. The
+rest is loading pages and the harness: `Playtests: all 12 passed (14.2s; the tests' own holds and waits: 11.0s;
+up to 2 at a time)`.
 
 There are three ways to run them:
 
 - the agent's `playtest` tool: the report, plus the frames of up to two failed tests;
-- `nexus playtest [files or folders…]` from a shell. Exit code 0 means all passed, 1 means one failed, 2 means none
-  were found. Frames from failed tests are saved to the screenshots folder, with their paths printed;
+- `nexus playtest [files or folders…] [--only name] [--workers n]` from a shell. Exit code 0 means all passed, 1
+  means one failed, 2 means none were found. Frames from failed tests are saved to the screenshots folder, with
+  their paths printed;
 - as a **`/goal` gate**: `/goal gate add nexus playtest`. A goal can't count as met while a playtest fails.
 
 ## Video clips

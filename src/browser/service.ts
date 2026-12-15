@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import type * as PlaywrightModule from 'playwright-core';
-import type { BrowserContext, Page } from 'playwright-core';
+import type { Browser, BrowserContext, Page } from 'playwright-core';
 import type { Config } from '../config/schema.js';
 import type { ImageData } from '../llm/types.js';
 import { Emitter } from '../util/emitter.js';
@@ -33,6 +33,21 @@ import {
   type Step,
   type StepOutcome,
 } from './visual.js';
+
+/** How every browser is started. */
+const LAUNCH_ARGS = (headless: boolean) => [
+  '--no-first-run',
+  '--no-default-browser-check',
+  // A headless browser has no window to size itself by: give pages a laptop-sized one, not 800×600.
+  ...(headless ? ['--window-size=1280,800'] : []),
+  // Keep drawing while the window is covered, minimized or in the background: otherwise Chrome stops
+  // producing frames and a screenshot waits for one until it times out.
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+  '--disable-background-timer-throttling',
+];
+/** Every context: the window's own size, no downloads, no permissions granted. */
+const CONTEXT_OPTIONS = { viewport: null, acceptDownloads: false, permissions: [] as string[] };
 
 /** What a browser action returns: the page as text, and a screenshot when the page is drawn rather than written. */
 export interface Action {
@@ -115,7 +130,10 @@ export type BrowserEvent =
   | { type: 'control'; holder: 'agent' | 'user' }
   | { type: 'blocked'; url: string; reason: string };
 
-export type BrowserConfig = Omit<Config['browser'], 'autoInstall'> & { autoInstall?: boolean };
+export type BrowserConfig = Omit<Config['browser'], 'autoInstall' | 'playtestWorkers'> & {
+  autoInstall?: boolean;
+  playtestWorkers?: number;
+};
 
 type Playwright = typeof PlaywrightModule;
 
@@ -163,14 +181,44 @@ export class BrowserService {
     private load: () => Promise<Playwright> = () => import('playwright-core'),
     /** Where NexusHarness keeps a headless browser of its own (see browser/install.ts). */
     private browsersDir?: string,
+    /**
+     * No profile on disk: the browser starts once, and each `freshContext()` is a clean one (no storage, no
+     * cookies, no cache) in milliseconds rather than a new browser in seconds. For playtests.
+     */
+    private ephemeral = false,
   ) {}
 
   /**
-   * A browser of its own, headless, with the profile in `profileDir` and the same settings otherwise: for
-   * playtests, which must not depend on what this one has saved (or show windows while they run).
+   * A browser of its own, headless and ephemeral, with the same settings otherwise: for playtests, which must not
+   * depend on anything saved (or show windows while they run).
    */
-  isolated(profileDir: string): BrowserService {
-    return new BrowserService({ ...this.cfg, headless: true }, profileDir, this.load, this.browsersDir);
+  isolated(): BrowserService {
+    return new BrowserService({ ...this.cfg, headless: true }, '', this.load, this.browsersDir, true);
+  }
+
+  /** How many playtests run side by side (browser.playtestWorkers; 0 = by the machine's cores). */
+  get playtestWorkers(): number {
+    return this.cfg.playtestWorkers ?? 0;
+  }
+
+  /** The running browser behind an ephemeral service, for fresh contexts. */
+  private browser: Browser | undefined;
+
+  /**
+   * Start over with a clean context (ephemeral services): pages, storage, cookies and cache gone, the browser kept.
+   * A playtest calls it before each test, so no test sees what another left behind.
+   */
+  async freshContext(): Promise<void> {
+    if (!this.ephemeral) throw new BrowserError('Only an ephemeral browser can start a fresh context.');
+    const old = this.context;
+    this.context = undefined;
+    this.activePage = undefined;
+    await old?.close().catch(() => undefined);
+    if (this.browser?.isConnected()) {
+      const ctx = await this.browser.newContext(CONTEXT_OPTIONS);
+      await this.guardContext(ctx);
+      this.context = ctx;
+    }
   }
 
   get isOpen(): boolean {
@@ -245,7 +293,7 @@ export class BrowserService {
         'playwright-core is not installed. Run `npm install playwright-core` in the NexusHarness install directory.',
       );
     }
-    mkdirSync(this.profileDir, { recursive: true });
+    if (!this.ephemeral) mkdirSync(this.profileDir, { recursive: true });
     let ctx: BrowserContext | undefined;
     // The configured browser first; when it is not installed, the others this machine has, so a machine with
     // Chromium but not Chrome (common on Linux) still gets browser tools instead of an error.
@@ -338,29 +386,21 @@ export class BrowserService {
   /** Which browser is running: the configured one, or what was found instead. */
   using: string | undefined;
 
-  private launchWith(pw: Playwright, c: BrowserCandidate): Promise<BrowserContext> {
+  private async launchWith(pw: Playwright, c: BrowserCandidate): Promise<BrowserContext> {
     // No screen to show a window on (WSL without a display, a server, SSH): run headless whatever the config says.
     const headless = c.headless || this.cfg.headless || !hasDisplay();
     this.noDisplay = headless && !this.cfg.headless && !c.headless;
-    return pw.chromium.launchPersistentContext(this.profileDir, {
+    const launch = {
       headless,
       ...(c.channel ? { channel: c.channel } : {}),
       ...(c.executablePath ? { executablePath: c.executablePath } : {}),
-      viewport: null,
-      acceptDownloads: false,
-      permissions: [],
-      args: [
-        '--no-first-run',
-        '--no-default-browser-check',
-        // A headless browser has no window to size itself by: give pages a laptop-sized one, not 800×600.
-        ...(headless ? ['--window-size=1280,800'] : []),
-        // Keep drawing while the window is covered, minimized or in the background: otherwise Chrome stops
-        // producing frames and a screenshot waits for one until it times out.
-        '--disable-backgrounding-occluded-windows',
-        '--disable-renderer-backgrounding',
-        '--disable-background-timer-throttling',
-      ],
-    });
+      args: LAUNCH_ARGS(headless),
+    };
+    if (this.ephemeral) {
+      this.browser = await pw.chromium.launch(launch);
+      return this.browser.newContext(CONTEXT_OPTIONS);
+    }
+    return pw.chromium.launchPersistentContext(this.profileDir, { ...launch, ...CONTEXT_OPTIONS });
   }
 
   private async guardContext(ctx: BrowserContext): Promise<void> {
@@ -465,11 +505,16 @@ export class BrowserService {
     return this.files;
   }
 
-  async navigate(url: string): Promise<Action> {
+  /** Open a page. `look: false` skips the snapshot and screenshot (a playtest only needs the page loaded). */
+  async navigate(url: string, opts: { look?: boolean } = {}): Promise<Action> {
     if (!this.files?.owns(url)) checkUrl(url, this.cfg);
     const page = await this.ensure();
     this.emit({ type: 'action', text: `navigate ${url}` });
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    if (opts.look === false) {
+      const errors = this.logOf(page).take();
+      return { text: `Navigated to ${url}`, ...(errors.length ? { errors } : {}) };
+    }
     return this.afterAction(page, `Navigated to ${url}`);
   }
 
@@ -567,6 +612,13 @@ export class BrowserService {
       signal?: AbortSignal;
       /** Count errors reported before the play began (and not yet read) as the play's: a playtest's load. */
       includeEarlier?: boolean;
+      /**
+       * Whether to take the final screenshot and put the frames together, decided once the steps have run: a
+       * playtest wants them only when the test failed. Default: always.
+       */
+      pictures?: (outcome: StepOutcome, errors: string[]) => boolean;
+      /** Record fewer, smaller frames (every second one, at the grid's size): plenty for a failure's grid. */
+      light?: boolean;
     } = {},
   ): Promise<Action & { outcome: StepOutcome; errors: string[] }> {
     const ms = stepsDuration(steps);
@@ -580,7 +632,15 @@ export class BrowserService {
     const tile = Math.ceil(SHOT_WIDTH / cols);
     let rec: Recorder | undefined;
     try {
-      rec = n > 1 ? await Recorder.start(page, tile * 2, tile * 2) : undefined;
+      rec =
+        n > 1
+          ? opts.light
+            ? await Recorder.start(page, Math.round(tile * 1.5), Math.round(tile * 1.5), {
+                everyNthFrame: 2,
+                quality: 60,
+              })
+            : await Recorder.start(page, tile * 2, tile * 2)
+          : undefined;
     } catch {
       rec = undefined; // not Chromium: the steps still run, with a screenshot at the end
     }
@@ -598,15 +658,27 @@ export class BrowserService {
       await rec?.stop();
       throw e;
     }
-    await this.settle(page);
-    const last = await this.capture(page, false);
-    const recorded = rec ? await rec.stop(last.image.data) : [];
     const lines = [
       `Played ${steps.length} step${steps.length === 1 ? '' : 's'} in ${((Date.now() - started) / 1000).toFixed(1)}s:`,
       ...outcome.log,
     ];
     if (outcome.failures.length)
       lines.push('', `${outcome.failures.length} failed:`, ...outcome.failures.map((f) => `- ${f}`));
+    const errorLines = [...(opts.includeEarlier ? earlier : []), ...this.logOf(page).take()];
+    const errorBlock = errorLines.length
+      ? [
+          '',
+          'Page errors during the play:',
+          wrapUntrusted(`browser:${page.url()}`, errorLines.map((l) => `- ${l}`).join('\n')),
+        ]
+      : [];
+    if (opts.pictures && !opts.pictures(outcome, errorLines)) {
+      await rec?.stop();
+      return { text: [...lines, ...errorBlock].join('\n'), images: [], outcome, errors: errorLines };
+    }
+    await this.settle(page);
+    const last = await this.capture(page, false);
+    const recorded = rec ? await rec.stop(last.image.data) : [];
     const images: ImageData[] = [];
     const picked = pickFrames(recorded, n);
     if (picked.length > 1) {
@@ -643,13 +715,7 @@ export class BrowserService {
       lines.push(
         `Screenshots taken: ${outcome.shots.map((s) => `"${s.name}"`).join(', ')} (after the recording, in order).`,
       );
-    const errorLines = [...(opts.includeEarlier ? earlier : []), ...this.logOf(page).take()];
-    if (errorLines.length)
-      lines.push(
-        '',
-        'Page errors during the play:',
-        wrapUntrusted(`browser:${page.url()}`, errorLines.map((l) => `- ${l}`).join('\n')),
-      );
+    lines.push(...errorBlock);
     this.emit({ type: 'action', text: `played ${steps.map(describeStep).join(', ').slice(0, 80)}` });
     return { text: lines.join('\n'), images, outcome, errors: errorLines };
   }
@@ -821,6 +887,9 @@ export class BrowserService {
     this.context = undefined;
     this.activePage = undefined;
     await ctx?.close().catch(() => undefined);
+    const browser = this.browser;
+    this.browser = undefined;
+    await browser?.close().catch(() => undefined);
     await this.files?.close();
     this.files = undefined;
   }

@@ -7,6 +7,7 @@ import { buildSystemPrompt, settingsNote, takeSnapshot, type PromptSnapshot } fr
 import type { HistorySource } from './agent/history.js';
 import { Session, sessionDir } from './agent/session.js';
 import { sessionsTool } from './tools/sessions.js';
+import { closePlaytestPools } from './browser/playtest.js';
 import { videoFramesTool } from './tools/video.js';
 import { browserTools } from './browser/tools.js';
 import { managedBrowserDir } from './browser/install.js';
@@ -1310,7 +1311,11 @@ export class Runtime {
     this.agent.abort();
     this.swarm?.abortAll();
     this.swarm?.flush();
-    await Promise.allSettled([this.browser?.close(), ...this.mcp.map((c) => c.close())]);
+    await Promise.allSettled([
+      this.browser?.close(),
+      closePlaytestPools(),
+      ...this.mcp.map((c) => c.close()),
+    ]);
   }
 }
 

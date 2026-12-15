@@ -4,6 +4,18 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Playtests are faster, with the same checks.**
+  - The headless browsers stay running between runs, and each test gets a clean context (milliseconds) instead
+    of a new browser (seconds).
+  - Tests run side by side when the machine has the cores (`browser.playtestWorkers`, `--workers`).
+  - A passing test skips the screenshot on opening, the final capture and the frame grid, and the recording is
+    lighter.
+  - When a page's `ready` check times out, the other tests on it fail at once with the same reason.
+  - `failed: true` reruns only what failed last time while fixing, and `only` picks tests by name
+    (`nexus playtest --only`).
+  - The report says how much of a run was the tests' own holds and waits.
+  - Each test now gets a clean context, where before each run did: a test no longer sees what an earlier test in
+    the same run saved.
 - **The agent can see and play games.** A page drawn on a canvas (a game, a chart, a video) has an empty
   accessibility snapshot, so the agent used to act blind on it. Now:
   - every browser action on such a page comes with a screenshot;
