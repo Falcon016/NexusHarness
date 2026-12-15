@@ -100,11 +100,12 @@
         last = now;
         step(dt);
         draw();
+        // Ready once a frame has run: input sent before then would reach a game whose loop hasn't started.
+        game.ready = true;
         requestAnimationFrame(loop);
       }
       const img = new Image();
       img.src = 'sprites/missing.png'; // a missing file, for the error report
-      game.ready = true;
       requestAnimationFrame(loop);
     </script>
   </body>

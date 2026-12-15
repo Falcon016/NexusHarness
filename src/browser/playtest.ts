@@ -310,6 +310,9 @@ async function runOne(
     if (failures.length) sheet = played.images?.[0];
   } catch (e) {
     failures.push((e as Error).message.split('\n')[0]!);
+  } finally {
+    // Close the game: a browser kept warm for the next run must not keep it animating meanwhile.
+    await svc.endContext().catch(() => undefined);
   }
   return {
     file,

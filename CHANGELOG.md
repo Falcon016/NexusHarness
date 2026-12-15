@@ -6,7 +6,8 @@ First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
 - **Playtests are faster, with the same checks.**
   - The headless browsers stay running between runs, and each test gets a clean context (milliseconds) instead
-    of a new browser (seconds).
+    of a new browser (seconds). A test's page closes when it ends, so no game keeps animating in a waiting
+    browser.
   - Tests run side by side when the machine has the cores (`browser.playtestWorkers`, `--workers`).
   - A passing test skips the screenshot on opening, the final capture and the frame grid, and the recording is
     lighter.

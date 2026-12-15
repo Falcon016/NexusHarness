@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { trimOldImages, IMAGE_TRIMMED } from '../src/agent/context.js';
 import { LocalFiles } from '../src/browser/files.js';
 import {
+  closePlaytestPools,
   findPlaytests,
   formatPlaytests,
   PlaytestPool,
@@ -274,6 +275,7 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
     url = (q = '') => files.urlFor(`${GAME}${q}`);
   });
   afterAll(async () => {
+    await closePlaytestPools(); // the playtest tool's, kept warm between its runs
     await svc?.close();
     ws?.cleanup();
   });
@@ -421,6 +423,8 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
         ]);
         const lane = pool.lane(0);
         expect(lane.isOpen).toBe(true); // still running after the run: the next one starts warm
+        // …with no page open: the last game isn't left animating while the browser waits for the next run.
+        expect((lane as unknown as { context?: unknown }).context).toBeUndefined();
         const second = await runPlaytests([file], { cwd: ROOT, pool, check: (p) => p });
         expect(second.every((r) => r.ok)).toBe(true);
         expect(pool.lane(0)).toBe(lane);

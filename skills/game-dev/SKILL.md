@@ -8,7 +8,8 @@ should come from a playtest that passed or frames you looked at.
 
 ## 1. Make it testable from the start
 
-- Expose the state on `window.game`: a `ready` flag, the player (position, velocity, health), score, level,
+- Expose the state on `window.game`: a `ready` flag (set once the first frame has run, not when the script
+  loads: input sent before the loop starts is lost), the player (position, velocity, health), score, level,
   game state (`'menu' | 'playing' | 'over'`), and counts of enemies or objects. Tests read this, not pixels.
 - Keep `update(dt)` apart from `draw()`, with a fixed time step (or `dt` clamped to ~1/30 s): a headless browser
   can run slower than a screen, and physics must not change with the frame rate.

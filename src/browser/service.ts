@@ -209,20 +209,30 @@ export class BrowserService {
    * A playtest calls it before each test, so no test sees what another left behind.
    */
   async freshContext(): Promise<void> {
+    await this.endContext();
+  }
+
+  /**
+   * Close the context and its pages, keeping the browser (ephemeral services): the next action opens a clean one.
+   * A playtest ends every test with this, so no game is left animating in a browser kept for the next run.
+   */
+  async endContext(): Promise<void> {
     if (!this.ephemeral) throw new BrowserError('Only an ephemeral browser can start a fresh context.');
     const old = this.context;
     this.context = undefined;
     this.activePage = undefined;
     await old?.close().catch(() => undefined);
-    if (this.browser?.isConnected()) {
-      const ctx = await this.browser.newContext(CONTEXT_OPTIONS);
-      await this.guardContext(ctx);
-      this.context = ctx;
-    }
   }
 
+  private async newEphemeralContext(browser: Browser): Promise<BrowserContext> {
+    const ctx = await browser.newContext(CONTEXT_OPTIONS);
+    await this.guardContext(ctx);
+    return ctx;
+  }
+
+  /** The browser is running (an ephemeral one may be running with no context open). */
   get isOpen(): boolean {
-    return !!this.context;
+    return !!this.context || !!this.browser?.isConnected();
   }
   get controlledBy(): 'agent' | 'user' {
     return this.holder;
@@ -251,7 +261,8 @@ export class BrowserService {
   private async ensure(): Promise<Page> {
     this.assertAgentControl();
     if (!this.context) {
-      this.launching ??= this.launch();
+      // An ephemeral browser that is still running only needs a new context; otherwise start one.
+      this.launching ??= this.browser?.isConnected() ? this.newEphemeralContext(this.browser) : this.launch();
       try {
         this.context = await this.launching;
       } finally {
