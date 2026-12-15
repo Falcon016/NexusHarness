@@ -86,6 +86,32 @@ export function withoutImages(messages: Message[]): Message[] {
   });
 }
 
+export const IMAGE_TRIMMED =
+  '[A screenshot was here; only the most recent ones stay in the conversation. Take a new one to look again.]';
+
+/**
+ * Leave out older tool images (screenshots, recordings), keeping the most recent `keep` to `keep + batch - 1`.
+ * Each costs about a thousand tokens, and a game test takes dozens. They go in batches of `batch`, not one by
+ * one: dropping an image changes the conversation before it, so the server reads the rest again, and a batch
+ * means that happens once every `batch` screenshots instead of with each. Images the user attached stay.
+ */
+export function trimOldImages(messages: Message[], keep = 3, batch = 6): Message[] {
+  let n = 0;
+  for (const m of messages) for (const b of m.content) if (b.type === 'tool_result' && b.images?.length) n++;
+  const cutoff = Math.max(0, Math.floor((n - keep) / batch) * batch);
+  if (!cutoff) return messages;
+  let seen = 0;
+  return messages.map((m) => {
+    if (seen >= cutoff || !m.content.some((b) => b.type === 'tool_result' && b.images?.length)) return m;
+    const content = m.content.map((b): ContentBlock => {
+      if (b.type !== 'tool_result' || !b.images?.length || seen++ >= cutoff) return b;
+      const { images: _images, ...rest } = b;
+      return { ...rest, content: `${b.content}\n${IMAGE_TRIMMED}` };
+    });
+    return { ...m, content } as Message;
+  });
+}
+
 type ToolUse = Extract<ContentBlock, { type: 'tool_use' }>;
 type ToolResult = Extract<ContentBlock, { type: 'tool_result' }>;
 

@@ -41,6 +41,7 @@ import {
   sanitizeMessages,
   syntheticResults,
   withoutImages,
+  trimOldImages,
 } from './context.js';
 import type { Session } from './session.js';
 import type { HistorySource } from './history.js';
@@ -1420,7 +1421,7 @@ export class Agent {
   /** What we send: valid by construction (see sanitizeMessages). */
   private view(): Message[] {
     const msgs = sanitizeMessages(this.o.session.messages());
-    return this.o.model.vision === false ? withoutImages(msgs) : msgs;
+    return this.o.model.vision === false ? withoutImages(msgs) : trimOldImages(msgs);
   }
 
   /** Whether the model's reasoning in the current turn goes back to it (llm/wire.ts); assumed when unknown. */

@@ -117,23 +117,24 @@ port is also 11434, so if you run llama.cpp there, override `providers.llamacpp.
   `file` argument, so a large skill costs context only for the parts a task uses; reads stay inside the folder. A
   user or project skill with the same name replaces a built-in one. `/skills` lists them. Built in:
 
-  | Skill               | For                                                                                   |
-  | ------------------- | ------------------------------------------------------------------------------------- |
-  | `it-admin`          | Sysadmin work on Linux, Windows, macOS: read-only snapshot scripts and nine playbooks |
-  | `debugging`         | Reproduce, narrow down, fix the cause and prove it                                    |
-  | `pr-review`         | Review a pull request or branch with findings by severity                             |
-  | `pre-commit-review` | Run the checks, read the diff, write the commit message                               |
-  | `security-review`   | Secrets, injection, auth and dependency checks with severities                        |
-  | `simplify`          | Go back over recent changes: reuse, remove waste, keep behaviour                      |
-  | `webapp-testing`    | Test a running web app through the browser tools or Playwright                        |
-  | `frontend-design`   | UI with a deliberate visual direction and solid basics                                |
-  | `documents`         | PDF, Word, Excel and PowerPoint files with Python (notes per format)                  |
-  | `mcp-builder`       | Build an MCP server and connect it                                                    |
-  | `python-env`        | Find and repair a Python environment                                                  |
-  | `init`              | Write or refresh `AGENTS.md`                                                          |
-  | `resume-work`       | Pick up earlier work from saved conversations, checked against the project            |
-  | `skill-creator`     | Write a new skill                                                                     |
-  | `prompt-guard`      | Spot and refuse prompt injection while browsing or reading outside content            |
+  | Skill               | For                                                                                     |
+  | ------------------- | --------------------------------------------------------------------------------------- |
+  | `it-admin`          | Sysadmin work on Linux, Windows, macOS: read-only snapshot scripts and nine playbooks   |
+  | `debugging`         | Reproduce, narrow down, fix the cause and prove it                                      |
+  | `pr-review`         | Review a pull request or branch with findings by severity                               |
+  | `pre-commit-review` | Run the checks, read the diff, write the commit message                                 |
+  | `security-review`   | Secrets, injection, auth and dependency checks with severities                          |
+  | `simplify`          | Go back over recent changes: reuse, remove waste, keep behaviour                        |
+  | `webapp-testing`    | Test a running web app through the browser tools or Playwright                          |
+  | `frontend-design`   | UI with a deliberate visual direction and solid basics                                  |
+  | `game-dev`          | Browser games built and tested until they work: playing with recorded frames, playtests |
+  | `documents`         | PDF, Word, Excel and PowerPoint files with Python (notes per format)                    |
+  | `mcp-builder`       | Build an MCP server and connect it                                                      |
+  | `python-env`        | Find and repair a Python environment                                                    |
+  | `init`              | Write or refresh `AGENTS.md`                                                            |
+  | `resume-work`       | Pick up earlier work from saved conversations, checked against the project              |
+  | `skill-creator`     | Write a new skill                                                                       |
+  | `prompt-guard`      | Spot and refuse prompt injection while browsing or reading outside content              |
 
 - Saved conversations: every session is a JSONL file under `<data>/sessions/<project>/`. The agent's `sessions`
   tool lists, searches (tool output included) and reads them, this folder's by default or every folder's with

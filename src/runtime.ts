@@ -7,6 +7,7 @@ import { buildSystemPrompt, settingsNote, takeSnapshot, type PromptSnapshot } fr
 import type { HistorySource } from './agent/history.js';
 import { Session, sessionDir } from './agent/session.js';
 import { sessionsTool } from './tools/sessions.js';
+import { videoFramesTool } from './tools/video.js';
 import { browserTools } from './browser/tools.js';
 import { managedBrowserDir } from './browser/install.js';
 import { BrowserService } from './browser/service.js';
@@ -237,6 +238,7 @@ export class Runtime {
       askUserTool,
       skillTool,
       sessionsTool,
+      videoFramesTool,
     ]) {
       tools.register(t);
     }

@@ -40,6 +40,7 @@ Usage
   ${BIN} update [--check]          Update to the latest version (--check only looks)
   ${BIN} doctor [--fix]            Check your environment; --fix repairs what it can (-y: no questions)
   ${BIN} browser install           Download a headless browser for pages and screenshots (when none is installed)
+  ${BIN} playtest [paths]          Run the project's game playtests (*.playtest.json); a /goal gate
 
 Options
   -m, --model <provider/model>     e.g. anthropic/claude-sonnet-5-5, ollama/qwen3:8b
@@ -259,6 +260,10 @@ async function main(): Promise<number> {
     return meshCommand(process.argv.slice(3), readSecret);
   }
   if (process.argv[2] === 'browser') return browserCommand(process.argv.slice(3));
+  if (process.argv[2] === 'playtest') {
+    const { playtestCommand } = await import('./browser/playtest-cli.js');
+    return playtestCommand(process.argv.slice(3));
+  }
   if (process.argv[2] === 'telegram') {
     const { telegramCommand } = await import('./telegram/run.js');
     return telegramCommand(process.argv.slice(3));

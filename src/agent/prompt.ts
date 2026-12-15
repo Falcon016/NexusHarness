@@ -116,7 +116,8 @@ ${
 }- Only stop processes you started yourself, by their process id: never kill programs by name (\`pkill\`/\`killall\`), which also closes the user's own windows.${
     input.toolNames.includes('browser_navigate')
       ? '\n- To look at a page, including one you built in the project, open it with browser_navigate (a path like `index.html` works) and use browser_snapshot or browser_screenshot. Do not start a browser yourself with bash. ' +
-        `Screenshots are saved in ${SCREENSHOT_DIR} (each result gives the file's path): never search for them.`
+        `Screenshots are saved in ${SCREENSHOT_DIR} (each result gives the file's path): never search for them. ` +
+        'For games and anything animated, use browser_play (held keys, recorded frames) and playtests; the game-dev skill has the method.'
       : ''
   }
 - When you search for files with bash (find, grep -r, rg), search the project, not the whole home folder, and skip hidden folders (e.g. \`find . -not -path '*/.*'\`) unless you need one.${

@@ -16,6 +16,36 @@ import { globMatch } from '../util/glob.js';
 import { redact } from '../util/redact.js';
 import { truncateMiddle } from '../util/text.js';
 import { wrapUntrusted } from '../util/untrusted.js';
+import {
+  contactSheet,
+  VISUAL,
+  type Visual,
+  describeStep,
+  gridFor,
+  MAX_PLAY_MS,
+  PageLog,
+  pickFrames,
+  Recorder,
+  runSteps,
+  stepAt,
+  stepsDuration,
+  watchPage,
+  type Step,
+  type StepOutcome,
+} from './visual.js';
+
+/** What a browser action returns: the page as text, and a screenshot when the page is drawn rather than written. */
+export interface Action {
+  text: string;
+  images?: ImageData[];
+  /** The page's errors reported in `text` (playtests count them). */
+  errors?: string[];
+}
+
+/** A page whose largest canvas or video covers at least this much of the window gets a screenshot with every action. */
+const VISUAL_COVERAGE = 0.25;
+/** A snapshot shorter than this says next to nothing about the page (a game drawn in divs, an empty shell). */
+const BARE_SNAPSHOT = 120;
 
 interface BrowserCandidate {
   label: string;
@@ -135,6 +165,14 @@ export class BrowserService {
     private browsersDir?: string,
   ) {}
 
+  /**
+   * A browser of its own, headless, with the profile in `profileDir` and the same settings otherwise: for
+   * playtests, which must not depend on what this one has saved (or show windows while they run).
+   */
+  isolated(profileDir: string): BrowserService {
+    return new BrowserService({ ...this.cfg, headless: true }, profileDir, this.load, this.browsersDir);
+  }
+
   get isOpen(): boolean {
     return !!this.context;
   }
@@ -175,7 +213,27 @@ export class BrowserService {
     const pages = this.context.pages();
     if (!this.activePage || this.activePage.isClosed())
       this.activePage = pages.at(-1) ?? (await this.context.newPage());
+    this.logOf(this.activePage);
     return this.activePage;
+  }
+
+  /** Each page's errors, collected from when it was first seen (see visual.ts). */
+  private logs = new WeakMap<Page, PageLog>();
+  private logOf(page: Page): PageLog {
+    let log = this.logs.get(page);
+    if (!log) {
+      // Paths as the project names them: without the local file server's address and private prefix.
+      log = new PageLog((line) => this.files?.unprefix(line) ?? line);
+      this.logs.set(page, log);
+      watchPage(page, log);
+    }
+    return log;
+  }
+
+  /** The page's errors since the last action, as a block for a tool result (or '' when there are none). */
+  private errorsOf(page: Page, lines = this.logOf(page).take()): string {
+    if (!lines.length) return '';
+    return `\n\nPage errors since the last action:\n${wrapUntrusted(`browser:${page.url()}`, lines.map((l) => `- ${l}`).join('\n'))}`;
   }
 
   private async launch(): Promise<BrowserContext> {
@@ -332,21 +390,69 @@ export class BrowserService {
     });
     ctx.on('page', (p) => {
       this.activePage = p;
+      this.logOf(p);
     });
     this.emit({ type: 'opened' });
   }
 
-  private async afterAction(page: Page, text: string): Promise<string> {
+  /**
+   * After an action: the page as text, its errors since the last action, and, when the page is drawn rather than
+   * written (a canvas or video covering much of the window, or a snapshot with next to nothing in it), a
+   * screenshot. A game's accessibility snapshot is empty: without the picture the model would act blind.
+   */
+  private async afterAction(page: Page, text: string): Promise<Action> {
     this.emit({ type: 'action', text });
     await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => undefined);
     const title = await page.title().catch(() => '');
     this.emit({ type: 'navigated', url: page.url(), title });
-    return `${text}\nPage: ${title || '(untitled)'} — ${page.url()}\n\n${await this.snapshotOf(page)}`;
+    const raw = await this.rawSnapshot(page);
+    let out = `${text}\nPage: ${title || '(untitled)'} — ${page.url()}\n\n${this.wrapSnapshot(page, raw)}`;
+    const coverage = (await this.visualOf(page)).cover;
+    const visual = coverage >= VISUAL_COVERAGE || raw.replace(/\s+/g, '').length < BARE_SNAPSHOT;
+    let images: ImageData[] | undefined;
+    if (visual) {
+      await this.settle(page);
+      try {
+        const shot = await this.capture(page, false);
+        images = [shot.image];
+        out +=
+          `\n\nScreenshot attached (${shot.note}): ` +
+          (coverage >= VISUAL_COVERAGE
+            ? `a canvas or video covers ${Math.round(coverage * 100)}% of the window, so the text above shows little of the page. `
+            : 'the text above shows little of the page. ') +
+          'Click at its pixels with browser_click x/y; use browser_play to hold keys and watch it move.';
+      } catch {
+        /* the text is still there */
+      }
+    }
+    const errors = this.logOf(page).take();
+    out += this.errorsOf(page, errors);
+    return { text: out, ...(images ? { images } : {}), ...(errors.length ? { errors } : {}) };
   }
 
-  private async snapshotOf(page: Page): Promise<string> {
-    const snap = await page.ariaSnapshot({ mode: 'ai' });
+  /** The largest canvas or video on the page, and how much of the window it covers. */
+  private async visualOf(page: Page): Promise<Visual> {
+    const none = { cover: 0, x: 0, y: 0, w: 1, h: 1 };
+    return ((await page.evaluate(VISUAL).catch(() => none)) as Visual | undefined) ?? none;
+  }
+
+  /** Let a page draw what the last input changed: two animation frames, at most half a second. */
+  private async settle(page: Page): Promise<void> {
+    await page
+      .evaluate(
+        `new Promise((r) => { let n = 0; const f = () => (++n >= 2 ? r(0) : requestAnimationFrame(f)); requestAnimationFrame(f); setTimeout(() => r(0), 500); })`,
+      )
+      .catch(() => undefined);
+  }
+
+  private async rawSnapshot(page: Page): Promise<string> {
+    return page.ariaSnapshot({ mode: 'ai' }).catch(() => '');
+  }
+  private wrapSnapshot(page: Page, snap: string): string {
     return wrapUntrusted(`browser:${page.url()}`, truncateMiddle(redact(snap), SNAPSHOT_LIMIT));
+  }
+  private async snapshotOf(page: Page): Promise<string> {
+    return this.wrapSnapshot(page, await this.rawSnapshot(page));
   }
 
   /**
@@ -359,7 +465,7 @@ export class BrowserService {
     return this.files;
   }
 
-  async navigate(url: string): Promise<string> {
+  async navigate(url: string): Promise<Action> {
     if (!this.files?.owns(url)) checkUrl(url, this.cfg);
     const page = await this.ensure();
     this.emit({ type: 'action', text: `navigate ${url}` });
@@ -372,15 +478,35 @@ export class BrowserService {
     return `Page: ${await page.title().catch(() => '')} — ${page.url()}\n\n${await this.snapshotOf(page)}`;
   }
 
-  async click(ref: string, element?: string, double = false): Promise<string> {
+  /** Click an element by ref, or a point given in the screenshot's pixels (inside a canvas, say). */
+  async click(
+    target: { ref: string } | { x: number; y: number },
+    element?: string,
+    double = false,
+    button: 'left' | 'right' | 'middle' = 'left',
+  ): Promise<Action> {
     const page = await this.ensure();
-    const loc = page.getByRef(ref);
-    this.emit({ type: 'action', text: `click ${element ?? ref}` });
-    await (double ? loc.dblclick({ timeout: 8000 }) : loc.click({ timeout: 8000 }));
-    return this.afterAction(page, `Clicked ${element ?? ref}`);
+    if ('ref' in target) {
+      const loc = page.getByRef(target.ref);
+      this.emit({ type: 'action', text: `click ${element ?? target.ref}` });
+      await (double ? loc.dblclick({ timeout: 8000, button }) : loc.click({ timeout: 8000, button }));
+      return this.afterAction(page, `Clicked ${element ?? target.ref}`);
+    }
+    const [x, y] = await this.toCss(page, [target.x, target.y]);
+    const what = element ?? `${target.x},${target.y}`;
+    this.emit({ type: 'action', text: `click ${what}` });
+    await page.mouse.click(x, y, { button, clickCount: double ? 2 : 1 });
+    return this.afterAction(page, `Clicked ${what}`);
   }
 
-  async type(ref: string, text: string, opts: { submit?: boolean; clear?: boolean } = {}): Promise<string> {
+  /** Screenshot pixels to the page's CSS pixels: screenshots are scaled to SHOT_WIDTH (see capture). */
+  private async toCss(page: Page, [x, y]: [number, number]): Promise<[number, number]> {
+    const w = Number(await page.evaluate('window.innerWidth').catch(() => 0)) || SHOT_WIDTH;
+    const scale = Math.min(1, SHOT_WIDTH / w);
+    return [x / scale, y / scale];
+  }
+
+  async type(ref: string, text: string, opts: { submit?: boolean; clear?: boolean } = {}): Promise<Action> {
     const page = await this.ensure();
     const loc = page.getByRef(ref);
     this.emit({ type: 'action', text: `type into ${ref}` });
@@ -390,21 +516,163 @@ export class BrowserService {
     return this.afterAction(page, `Typed into ${ref}${opts.submit ? ' and pressed Enter' : ''}`);
   }
 
-  async press(key: string): Promise<string> {
+  /** Press a key, or hold it down for `holdMs` (a game reads held keys frame by frame; a tap may move it once). */
+  async press(key: string, holdMs = 0): Promise<Action> {
     const page = await this.ensure();
-    this.emit({ type: 'action', text: `press ${key}` });
-    await page.keyboard.press(key);
-    return this.afterAction(page, `Pressed ${key}`);
+    this.emit({ type: 'action', text: holdMs ? `hold ${key} ${holdMs}ms` : `press ${key}` });
+    if (holdMs > 0) {
+      await page.keyboard.down(key);
+      try {
+        await page.waitForTimeout(holdMs);
+      } finally {
+        await page.keyboard.up(key);
+      }
+    } else await page.keyboard.press(key);
+    return this.afterAction(page, holdMs ? `Held ${key} for ${holdMs}ms` : `Pressed ${key}`);
   }
 
-  async select(ref: string, values: string[]): Promise<string> {
+  /** Run a JavaScript expression (or function body) in the page and return its value as JSON. */
+  async evaluate(expression: string): Promise<string> {
+    const page = await this.ensure();
+    this.emit({ type: 'action', text: 'evaluate' });
+    const value = await this.evalIn(page, expression);
+    let json: string;
+    try {
+      json = value === undefined ? 'undefined' : (JSON.stringify(value, null, 1) ?? String(value));
+    } catch {
+      json = String(value);
+    }
+    return wrapUntrusted(`browser:${page.url()}`, truncateMiddle(redact(json), 6000)) + this.errorsOf(page);
+  }
+
+  /** An expression, or failing that a function body (with `return`), awaited. */
+  private async evalIn(page: Page, expression: string): Promise<unknown> {
+    try {
+      return await page.evaluate(`(async () => (${expression}\n))()`);
+    } catch (e) {
+      if (!/SyntaxError|Unexpected token|missing \)/i.test((e as Error).message)) throw e;
+      return page.evaluate(`(async () => { ${expression}\n })()`);
+    }
+  }
+
+  /**
+   * Run timed input in real time while recording the screen, and return what happened: a log of the steps,
+   * failed expectations, the page's errors, and a grid of `frames` frames spread over the play (one image).
+   */
+  async play(
+    steps: Step[],
+    frames = 9,
+    opts: {
+      stopOnFailure?: boolean;
+      signal?: AbortSignal;
+      /** Count errors reported before the play began (and not yet read) as the play's: a playtest's load. */
+      includeEarlier?: boolean;
+    } = {},
+  ): Promise<Action & { outcome: StepOutcome; errors: string[] }> {
+    const ms = stepsDuration(steps);
+    if (ms > MAX_PLAY_MS)
+      throw new BrowserError(`The steps take ${ms / 1000}s; at most ${MAX_PLAY_MS / 1000}s in one play.`);
+    const page = await this.ensure();
+    this.emit({ type: 'action', text: `play ${steps.length} step${steps.length === 1 ? '' : 's'}` });
+    const earlier = this.logOf(page).take(); // from before the play: not its own, unless asked
+    const n = Math.max(1, Math.min(16, frames));
+    const { cols } = gridFor(n);
+    const tile = Math.ceil(SHOT_WIDTH / cols);
+    let rec: Recorder | undefined;
+    try {
+      rec = n > 1 ? await Recorder.start(page, tile * 2, tile * 2) : undefined;
+    } catch {
+      rec = undefined; // not Chromium: the steps still run, with a screenshot at the end
+    }
+    const started = Date.now();
+    let outcome: StepOutcome;
+    try {
+      outcome = await runSteps(page, steps, {
+        toCss: (p) => this.toCss(page, p),
+        evaluate: (e) => this.evalIn(page, e),
+        shot: async () => (await this.capture(page, false)).image,
+        ...(opts.stopOnFailure ? { stopOnFailure: true } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      });
+    } catch (e) {
+      await rec?.stop();
+      throw e;
+    }
+    await this.settle(page);
+    const last = await this.capture(page, false);
+    const recorded = rec ? await rec.stop(last.image.data) : [];
+    const lines = [
+      `Played ${steps.length} step${steps.length === 1 ? '' : 's'} in ${((Date.now() - started) / 1000).toFixed(1)}s:`,
+      ...outcome.log,
+    ];
+    if (outcome.failures.length)
+      lines.push('', `${outcome.failures.length} failed:`, ...outcome.failures.map((f) => `- ${f}`));
+    const images: ImageData[] = [];
+    const picked = pickFrames(recorded, n);
+    if (picked.length > 1) {
+      const labels = picked.map(
+        (f, i) => `${i + 1}  ${(f.t / 1000).toFixed(2)}s  ${stepAt(outcome.marks, f.t)}`,
+      );
+      // A game on a canvas in a bigger page: show the canvas, bigger, rather than the page around it.
+      const v = await this.visualOf(page);
+      const crop = v.cover >= VISUAL_COVERAGE && v.w * v.h < 0.9 ? v : undefined;
+      try {
+        const sheet = await contactSheet(page, picked, labels, SHOT_WIDTH, crop);
+        images.push(sheet.image);
+        if (crop)
+          lines.push(
+            '',
+            `The frames show only the canvas (at ${Math.round(crop.x * 100)}%,${Math.round(crop.y * 100)}% of the ` +
+              `window, ${Math.round(crop.w * 100)}%×${Math.round(crop.h * 100)}% of it); click in screenshot pixels.`,
+          );
+        lines.push(
+          '',
+          `Recording: ${picked.length} frames, left to right, top to bottom, each labelled under it with its number, ` +
+            `time and the step running then (${recorded.length} painted in all; a page that did not change repeats a frame).`,
+        );
+      } catch {
+        images.push(last.image);
+        lines.push('', `The frames could not be put together; this is the last one (${last.note}).`);
+      }
+    } else {
+      images.push(last.image);
+      lines.push('', `Screenshot at the end (${last.note}).`);
+    }
+    for (const s of outcome.shots.slice(0, 2)) images.push(s.image);
+    if (outcome.shots.length)
+      lines.push(
+        `Screenshots taken: ${outcome.shots.map((s) => `"${s.name}"`).join(', ')} (after the recording, in order).`,
+      );
+    const errorLines = [...(opts.includeEarlier ? earlier : []), ...this.logOf(page).take()];
+    if (errorLines.length)
+      lines.push(
+        '',
+        'Page errors during the play:',
+        wrapUntrusted(`browser:${page.url()}`, errorLines.map((l) => `- ${l}`).join('\n')),
+      );
+    this.emit({ type: 'action', text: `played ${steps.map(describeStep).join(', ').slice(0, 80)}` });
+    return { text: lines.join('\n'), images, outcome, errors: errorLines };
+  }
+
+  /** Set the page's size in CSS pixels (a playtest's fixed window), or back to the window's own with null. */
+  async setViewport(size: [number, number] | null): Promise<void> {
+    const page = await this.ensure();
+    if (size) await page.setViewportSize({ width: size[0], height: size[1] });
+  }
+
+  /** A screenshot at the size the model sees, for playtest reports. */
+  async shot(): Promise<{ image: ImageData; note: string }> {
+    return this.capture(await this.ensure(), false);
+  }
+
+  async select(ref: string, values: string[]): Promise<Action> {
     const page = await this.ensure();
     this.emit({ type: 'action', text: `select ${values.join(', ')}` });
     await page.getByRef(ref).selectOption(values, { timeout: 8000 });
     return this.afterAction(page, `Selected ${values.join(', ')}`);
   }
 
-  async scroll(direction: 'up' | 'down', pages = 1): Promise<string> {
+  async scroll(direction: 'up' | 'down', pages = 1): Promise<Action> {
     const page = await this.ensure();
     const h = Number(await page.evaluate('window.innerHeight')) || 800;
     this.emit({ type: 'action', text: `scroll ${direction}` });
@@ -412,13 +680,13 @@ export class BrowserService {
     return this.afterAction(page, `Scrolled ${direction}`);
   }
 
-  async back(): Promise<string> {
+  async back(): Promise<Action> {
     const page = await this.ensure();
     await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15_000 });
     return this.afterAction(page, 'Went back');
   }
 
-  async wait(opts: { seconds?: number; text?: string }): Promise<string> {
+  async wait(opts: { seconds?: number; text?: string }): Promise<Action> {
     const page = await this.ensure();
     if (opts.text) await page.getByText(opts.text).first().waitFor({ timeout: 15_000 });
     else await page.waitForTimeout(Math.min(30, opts.seconds ?? 2) * 1000);

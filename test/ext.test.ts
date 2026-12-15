@@ -89,6 +89,7 @@ describe('built-in skills', () => {
       'debugging',
       'documents',
       'frontend-design',
+      'game-dev',
       'init',
       'it-admin',
       'mcp-builder',
