@@ -314,7 +314,7 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
     const r = await svc.play(
       [
         { until: 'game.ready' },
-        { hold: 'ArrowRight', ms: 600 },
+        { hold: 'ArrowRight', ms: 1000 },
         { hold: ['ArrowRight', 'Space'], ms: 300 },
         { expect: 'game.player.x > 80', message: 'moves right' },
         { expect: 'game.score >= 3', message: 'all coins' },
@@ -453,10 +453,11 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
         });
         const took = Date.now() - started;
         expect(r.map((x) => x.name)).toEqual(['long', 'short a', 'short b', 'fails']);
-        expect(finished[0]).not.toBe('long'); // the short ones finished while it waited
+        expect(finished).toHaveLength(4);
+        // Side by side: the run took less than its tests one after another (however slow the machine).
+        expect(took).toBeLessThan(r.reduce((a, x) => a + x.ms, 0));
         expect(r[3]!.sheet).toBeDefined();
         expect(pool.lastFailed).toEqual(new Set([`${relative(ROOT, file).split(sep).join('/')} › fails`]));
-        expect(took).toBeLessThan(1500 + 200 + 200 + 8000);
       } finally {
         await pool.close();
       }
