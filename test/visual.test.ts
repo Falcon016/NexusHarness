@@ -305,7 +305,7 @@ describe.skipIf(!channel)('playing a game in the browser', () => {
     const r = await svc.play(
       [
         { until: 'game.ready' },
-        { hold: 'ArrowRight', ms: 600 },
+        { hold: 'ArrowRight', ms: 1000 },
         { hold: ['ArrowRight', 'Space'], ms: 300 },
         { expect: 'game.player.x > 80', message: 'moves right' },
         { expect: 'game.score >= 3', message: 'all coins' },

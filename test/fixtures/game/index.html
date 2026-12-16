@@ -55,6 +55,9 @@
         if (keys[' '] && p.onGround) {
           p.vy = -660;
           p.onGround = false;
+          // A deliberate bug when asked for (?bug=throw): jumping calls a function that doesn't exist. Tied to an
+          // action, not the clock, so it happens at the same point on a fast machine and a slow one.
+          if (params.get('bug') === 'throw') undefinedFunction();
         }
         p.vy += 1800 * dt;
         p.x += p.vx * dt;
@@ -72,7 +75,6 @@
             c.got = true;
             game.score++;
           }
-        if (params.get('bug') === 'throw' && game.time > 0.3) undefinedFunction();
         game.frame++;
         game.time += dt;
       }
@@ -100,11 +102,12 @@
         last = now;
         step(dt);
         draw();
+        // Ready once a frame has run: input sent before then would reach a game whose loop hasn't started.
+        game.ready = true;
         requestAnimationFrame(loop);
       }
       const img = new Image();
       img.src = 'sprites/missing.png'; // a missing file, for the error report
-      game.ready = true;
       requestAnimationFrame(loop);
     </script>
   </body>
