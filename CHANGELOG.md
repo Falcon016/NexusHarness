@@ -4,6 +4,17 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Models see detail in screenshots.**
+  - `browser_screenshot` can zoom into a `region` (re-drawn at up to 4×), draw a labelled coordinate `grid`, or
+    `compare` with the previous screenshot side by side.
+  - `browser_resize` sets the page's size and `pixel_ratio`, to match your window and HiDPI screen.
+  - Screenshots and frame grids are JPEGs at quality 90 instead of 70.
+  - Every image sent to the model comes with a line saying which tool it came from and what it shows. Before, all
+    of a turn's images shared one generic line.
+  - An image path in your message (`@shot.png`, a quoted path, or a Windows path dragged into the terminal) is
+    attached to it.
+  - The `game-dev` skill has the model zoom, use the grid and check alignment and lighting by numbers.
+  - docs/game-testing.md covers llama.cpp's `--image-min-tokens`.
 - **The agent can see and play games.** A page drawn on a canvas (a game, a chart, a video) has an empty
   accessibility snapshot, so the agent used to act blind on it. Now:
   - every browser action on such a page comes with a screenshot;

@@ -6,7 +6,7 @@
  * faster in practice than sending reasoning back. Only DeepSeek's API gets reasoning back (`'all'`), because it
  * requires it during tool use.
  */
-import type { Message } from './types.js';
+import type { ImageData, Message } from './types.js';
 
 export type ReasoningReplay = boolean | 'all';
 
@@ -43,10 +43,21 @@ export function replayStart(messages: Message[], reasoning: ReasoningReplay = tr
 
 export function toWireMessages(messages: Message[], mode: WireMode = PLAIN_WIRE): WireMsg[] {
   const start = replayStart(messages, mode.reasoning);
-  return messages.flatMap((m, i) => toWire(m, i >= start));
+  // Tool names by call, to say which tool each image came from.
+  const names = new Map<string, string>();
+  for (const m of messages)
+    if (m.role === 'assistant') for (const b of m.content) if (b.type === 'tool_use') names.set(b.id, b.name);
+  return messages.flatMap((m, i) => toWire(m, i >= start, names));
 }
 
-function toWire(m: Message, reasoning: boolean): WireMsg[] {
+/** What an image is, for the line before it: its own caption, else the first line of the result it came with. */
+function imageCaption(tool: string, result: string, img: ImageData, k: number, n: number): string {
+  const what = (img.caption ?? result.split('\n').find((l) => l.trim()) ?? '').trim();
+  const which = n > 1 ? `Image ${k + 1} of ${n} from ${tool}` : `Image from ${tool}`;
+  return `${which}${what ? `: ${what.length > 240 ? `${what.slice(0, 240)}…` : what}` : ''}`;
+}
+
+function toWire(m: Message, reasoning: boolean, names: Map<string, string>): WireMsg[] {
   if (m.role === 'assistant') {
     const text = m.content
       .filter((b) => b.type === 'text')
@@ -79,17 +90,22 @@ function toWire(m: Message, reasoning: boolean): WireMsg[] {
   for (const b of m.content) {
     if (b.type === 'tool_result') {
       out.push({ role: 'tool', tool_call_id: b.toolUseId, content: b.content || '(no output)' });
-      for (const img of b.images ?? []) {
+      const imgs = b.images ?? [];
+      imgs.forEach((img, k) => {
+        // Each picture after a line saying what it is: they all arrive together, after every result of the turn.
+        images.push({
+          type: 'text',
+          text: imageCaption(names.get(b.toolUseId) ?? 'a tool', b.content, img, k, imgs.length),
+        });
         images.push({ type: 'image_url', image_url: { url: `data:${img.mediaType};base64,${img.data}` } });
-      }
+      });
     } else if (b.type === 'text') userParts.push({ type: 'text', text: b.text });
     else if (b.type === 'image') {
       userParts.push({ type: 'image_url', image_url: { url: `data:${b.mediaType};base64,${b.data}` } });
     }
   }
   // Chat-completions tool messages are text-only, so tool images ride along in a follow-up user message.
-  if (images.length)
-    out.push({ role: 'user', content: [{ type: 'text', text: '(image output from tool)' }, ...images] });
+  if (images.length) out.push({ role: 'user', content: images });
   if (userParts.length) {
     const onlyText = userParts.every((p) => (p as { type: string }).type === 'text');
     out.push({

@@ -157,6 +157,9 @@ function blockToWire(b: ContentBlock): WireBlock | undefined {
     case 'tool_result': {
       const parts: WireBlock[] = [{ type: 'text', text: b.content || '(no output)' }];
       for (const img of b.images ?? []) {
+        // Several images in one result: each after a line saying what it is (a recording, a named screenshot).
+        if (img.caption && (b.images?.length ?? 0) > 1)
+          parts.push({ type: 'text', text: `Image: ${img.caption}` });
         parts.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.data } });
       }
       return {

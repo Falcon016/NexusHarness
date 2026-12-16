@@ -1,6 +1,6 @@
 ---
 name: game-dev
-description: Build, play and test browser games on your own until they work, with browser_play (held keys, recorded frames), browser_evaluate (game state), playtests (*.playtest.json, rerun after every change) and video_frames. Use when making, fixing or testing a game, or anything animated on a canvas.
+description: Build, play and test browser games until they work: browser_play (held keys, recorded frames), game state via browser_evaluate, playtests rerun after every change, zoomed and gridded screenshots. Use for making, fixing or testing a game or canvas animation, or checking visual detail like alignment or lighting.
 ---
 
 A game is done when you have watched it work, not when the code looks right. Every claim you make about it
@@ -8,7 +8,8 @@ should come from a playtest that passed or frames you looked at.
 
 ## 1. Make it testable from the start
 
-- Expose the state on `window.game`: a `ready` flag, the player (position, velocity, health), score, level,
+- Expose the state on `window.game`: a `ready` flag (set once the first frame has run, not when the script
+  loads: input sent before the loop starts is lost), the player (position, velocity, health), score, level,
   game state (`'menu' | 'playing' | 'over'`), and counts of enemies or objects. Tests read this, not pixels.
 - Keep `update(dt)` apart from `draw()`, with a fixed time step (or `dt` clamped to ~1/30 s): a headless browser
   can run slower than a screen, and physics must not change with the frame rate.
@@ -47,7 +48,30 @@ through them in order and say what changes between each pair before you judge. L
 
 When a frame is unclear, take a `browser_screenshot` at that moment, or replay just that part with more frames.
 
-## 5. Playtests
+## 5. Looking closely: alignment, lighting, detail
+
+A whole-window screenshot is too coarse for "this is 3 pixels off" or "the light comes from the wrong side":
+the model sees it in patches of about 30 pixels. When the user asks about detail:
+
+1. **See it as they do.** Ask (or assume a common size) and match it: `browser_resize` to their window, with
+   `pixel_ratio` 1.5–2 for a laptop or HiDPI screen, then reload. Layout and alignment can depend on both. If the
+   user names a screenshot of theirs, it is attached to their message: compare yours with it.
+2. **Take a grid screenshot** (`grid: true`) to find where things are, then **zoom** on the area:
+   `region: [x, y, w, h]` from the grid. Small regions show more (up to 4×).
+3. **Check by numbers, not only by eye.** Small vision models misjudge directions and small offsets, so back
+   every visual claim with the game's state:
+   - alignment: positions and bounding boxes (`getBoundingClientRect()` for DOM and UI; in three.js
+     `new THREE.Box3().setFromObject(mesh)`), and compare the edges that should match;
+   - lighting: where the light is and where it points versus the sun, e.g.
+     `light.position.clone().sub(light.target.position).normalize()` against the sun mesh's direction from the
+     scene's centre; shadows need `renderer.shadowMap.enabled`, `castShadow`/`receiveShadow` and a shadow camera
+     that covers the scene.
+4. **Before and after.** Screenshot, make the change, reload, then `compare: true`: both side by side. Say what
+   changed, and whether it is what was asked.
+
+Say what you measured, not only what it looks like: "the sail's left edge is at 412, the mast's at 418".
+
+## 6. Playtests
 
 Files named `*.playtest.json` (a test, or a list of them), anywhere in the project:
 
@@ -72,7 +96,7 @@ Files named `*.playtest.json` (a test, or a list of them), anywhere in the proje
 - A bug found by playing gets a playtest before the fix, so it stays fixed.
 - With `/goal`, make them a gate: `/goal gate add nexus playtest`. The goal can't count as met while one fails.
 
-## 6. Video
+## 7. Video
 
 For a recording the user gives you, `video_frames` shows frames spread over it; ask again with `from`/`to`
 around the moment that matters.

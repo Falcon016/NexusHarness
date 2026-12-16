@@ -164,28 +164,62 @@ export const browserTools: AnyTool[] = [
     name: 'browser_screenshot',
     description:
       'Take a screenshot of the current page, to check how it looks: layout, colours, what a canvas or game ' +
-      'shows. (Actions on a page drawn on a canvas attach one already.) full_page captures at most the top ' +
-      `4000px of a long page. You see the image in the result, and it is also saved as a file in ${SCREENSHOT_DIR} ` +
-      '(the result gives the path).',
+      'shows. (Actions on a page drawn on a canvas attach one already.) To check detail (alignment, edges, ' +
+      'lighting, small text): region [x, y, w, h] in screenshot pixels zooms in, re-drawn up to 4× larger; grid ' +
+      'draws a labelled coordinate grid over it, to say where things are and whether edges line up; compare ' +
+      'puts your previous screenshot of the page beside this one (before | now), to see what a change did. ' +
+      'full_page captures at most the top 4000px of a long page. The picture is also saved as a file in ' +
+      `${SCREENSHOT_DIR}.`,
     risk: 'read',
-    schema: z.object({ full_page: z.boolean().optional() }),
-    describe: () => 'screenshot',
+    schema: z.object({
+      full_page: z.boolean().optional(),
+      region: (z.array(z.number().min(0)).length(4) as unknown as z.ZodType<[number, number, number, number]>)
+        .optional()
+        .describe('[x, y, width, height] in the pixels of a screenshot of the whole window'),
+      grid: z.boolean().optional(),
+      compare: z.boolean().optional(),
+    }),
+    describe: (i) =>
+      i.region
+        ? `zoom ${i.region.join(',')}`
+        : `screenshot${i.grid ? ' with grid' : ''}${i.compare ? ' (compare)' : ''}`,
     async execute(i, ctx) {
       try {
-        const shot = await svc(ctx).screenshot(i.full_page ?? false);
+        const shot = await svc(ctx).look({
+          ...(i.full_page ? { fullPage: true } : {}),
+          ...(i.region ? { region: i.region } : {}),
+          ...(i.grid ? { grid: true } : {}),
+          ...(i.compare ? { compare: true } : {}),
+        });
         // The model sees the picture in this result; the file is for when it needs one (to compare, or to
         // show the user), always in the same folder.
         let saved = '';
         try {
-          saved = ` Saved to ${saveScreenshot(shot.image)}`;
+          saved = ` Saved to ${saveScreenshot(shot.images![0]!)}`;
         } catch (e) {
           saved = ` (Not saved to a file: ${(e as Error).message})`;
         }
-        return { content: `Screenshot captured (${shot.note}).${saved}`, images: [shot.image] };
+        return { content: `${shot.text}${saved}`, images: shot.images ?? [] };
       } catch (e) {
         return { content: `Browser error: ${(e as Error).message}`, isError: true };
       }
     },
+  }),
+  defineTool({
+    name: 'browser_resize',
+    description:
+      "Set the page's size in CSS pixels, to see it as the user does: layout, alignment and what a game shows " +
+      'can depend on the window size. pixel_ratio (1–3) draws it as on a HiDPI screen: more real detail in a ' +
+      'zoomed screenshot (reload the page after it). Returns the page at the new size.',
+    risk: 'browser',
+    schema: z.object({
+      width: z.number().int().min(320).max(3840),
+      height: z.number().int().min(240).max(2160),
+      pixel_ratio: z.number().min(1).max(3).optional(),
+    }),
+    primaryArg: (i) => `${i.width}×${i.height}`,
+    describe: (i) => `resize ${i.width}×${i.height}${i.pixel_ratio ? ` @${i.pixel_ratio}x` : ''}`,
+    execute: (i, ctx) => guard(() => svc(ctx).resize(i.width, i.height, i.pixel_ratio)),
   }),
   defineTool({
     name: 'browser_play',
@@ -260,7 +294,14 @@ export const browserTools: AnyTool[] = [
             (sheets.length
               ? `\n\nFrames from the failed test${sheets.length > 1 ? 's' : ''} (${sheets.map((r) => `"${r.name}"`).join(', ')}), in order.`
               : ''),
-          ...(sheets.length ? { images: sheets.map((r) => r.sheet!) } : {}),
+          ...(sheets.length
+            ? {
+                images: sheets.map((r) => ({
+                  ...r.sheet!,
+                  caption: `frames recorded while the failed playtest "${r.name}" ran, left to right, top to bottom`,
+                })),
+              }
+            : {}),
         };
       } catch (e) {
         return { content: `Playtest error: ${(e as Error).message.split('\n')[0]}`, isError: true };

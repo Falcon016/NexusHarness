@@ -26,6 +26,61 @@ canvas, as well as an element `ref`.
 **Held keys.** `browser_press_key` takes `hold_ms`. A game moves while a key is down, so a tap often moves it by a
 single frame.
 
+## Seeing detail: zoom, grid, before and after
+
+A vision model looks at a whole-window screenshot in patches of about 30 pixels. That is enough for "the menu is
+open" but not for "the sail is 3 pixels off the mast" or "the shadows fall towards the sun". `browser_screenshot`
+has three options for that:
+
+| Option                 | Does                                                                                                                                                                                               |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `region: [x, y, w, h]` | Zooms in on part of the window, in the pixels of a full screenshot. The page is drawn again at up to 4×, so text and edges are sharp; a canvas is enlarged from its own pixels (see `pixel_ratio`) |
+| `grid: true`           | Draws a labelled coordinate grid over the picture (also on a zoom, labelled in full-screenshot pixels), so the model can say where things are and see whether edges line up                        |
+| `compare: true`        | Puts the previous screenshot of the page beside this one, before on the left. Only screenshots the model asked for count as "before", not the ones that come with actions                          |
+
+**`browser_resize`** sets the page's size, so the model sees the layout you see. Alignment can change with the
+window's size and shape. Its `pixel_ratio` (1–3) draws the page as on a HiDPI screen: a game that renders at
+`devicePixelRatio` (three.js with `setPixelRatio(devicePixelRatio)`) then has real detail for a zoom to show.
+Reload the page after setting it.
+
+Screenshots are JPEGs at quality 90: at the old 70, thin edges blurred and smooth lighting turned into bands.
+
+Every image reaches the model with a line saying what it is, such as "Image 2 of 2 from browser_play: the
+screenshot "after-jump"". A turn's images all arrive together after its tool results, and without those lines a
+model couldn't tell a recording from a zoom.
+
+**Your own screenshots.** A path to an image in your message is attached to it, so the model sees the picture you
+mean:
+
+- `@shots/bug.png`;
+- a quoted path;
+- a Windows path pasted or dragged into the terminal, spaces and all: `C:\Users\you\Pictures\Screenshots\Screenshot 2026-12-15 193301.png`.
+
+PNG, JPEG, WebP and GIF files up to 15 MB are attached, at most four per message. A path the sandbox doesn't allow
+stays plain text. The terminal notes what was attached.
+
+### The model server matters most
+
+llama.cpp decides how many tokens a picture gets, and a picture's detail can't exceed that. For Qwen vision
+models, llama.cpp warns at start-up that they need at least 1024 image tokens to work correctly, and suggests
+`--image-min-tokens 1024`. For detail work (small text, alignment), raising it helps a lot:
+
+```
+llama-server -m model.gguf --mmproj mmproj-F16.gguf --image-min-tokens 1024 --image-max-tokens 4096 ...
+```
+
+- More image tokens means more context used and slower processing per picture.
+- If llama-server stops with an assertion about `n_ubatch`, raise `--ubatch-size` (and `--batch-size`) to at least
+  the image's token count.
+- An unquantized projector (F16/BF16/F32) keeps the vision encoder accurate; the token budget is what sets the
+  resolution it sees.
+
+Even with all of this, small local models judge directions and small offsets less reliably than they read the
+picture. The `game-dev` skill has the model back each visual claim with numbers from the game's state:
+
+- for alignment, positions and bounding boxes;
+- for lighting, where the light is and where it points, compared with the sun.
+
 ## Playing in real time: `browser_play`
 
 Runs a list of timed steps while Chrome records the screen, then returns:

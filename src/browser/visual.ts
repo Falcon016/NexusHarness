@@ -236,7 +236,7 @@ export class Recorder {
     });
     await cdp.send('Page.startScreencast', {
       format: 'jpeg',
-      quality: 70,
+      quality: 85,
       maxWidth,
       maxHeight,
       everyNthFrame: 1,
@@ -313,7 +313,7 @@ const COMPOSE = `async ({ frames, labels, cols, width, crop }) => {
     g.drawImage(b, ...part(b), x, y, tileW, tileH);
     g.fillStyle = '#111111'; g.fillText(labels[i], x + 2, y + tileH + 3, tileW - 4);
   });
-  const blob = await cv.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
+  const blob = await cv.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
@@ -411,3 +411,67 @@ export const VISUAL = `(() => {
   }
   return best;
 })()`;
+
+// ---- annotation -------------------------------------------------------------------------------------------
+
+/**
+ * A coordinate grid drawn over a picture: thin lines every `step` units, labelled along the top and left edge in
+ * the coordinates the model clicks with (the full screenshot's pixels, also on a zoomed region). Small models judge
+ * "is this lined up" and "where is it" far better against a ruler than by eye.
+ */
+const ANNOTATE = `async ({ data, x0, y0, perPx, step }) => {
+  const bin = atob(data); const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const img = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+  const cv = new OffscreenCanvas(img.width, img.height);
+  const g = cv.getContext('2d');
+  g.drawImage(img, 0, 0);
+  // Picture pixels per screenshot unit, and the first line at or after the picture's origin.
+  const unit = 1 / perPx;
+  const lines = (from, size) => {
+    const out = [];
+    for (let v = Math.ceil(from / step) * step; (v - from) * unit <= size; v += step) out.push(v);
+    return out;
+  };
+  const xs = lines(x0, img.width), ys = lines(y0, img.height);
+  // Dark under light: visible on a bright sky and on a night scene alike.
+  for (const [style, width] of [['rgba(0,0,0,0.55)', 3], ['rgba(0,255,255,0.85)', 1]]) {
+    g.strokeStyle = style; g.lineWidth = width; g.beginPath();
+    for (const v of xs) { const p = Math.round((v - x0) * unit) + 0.5; g.moveTo(p, 0); g.lineTo(p, img.height); }
+    for (const v of ys) { const p = Math.round((v - y0) * unit) + 0.5; g.moveTo(0, p); g.lineTo(img.width, p); }
+    g.stroke();
+  }
+  g.font = 'bold 12px sans-serif'; g.textBaseline = 'top';
+  const label = (text, x, y) => {
+    const w = g.measureText(text).width + 6;
+    g.fillStyle = 'rgba(0,0,0,0.75)'; g.fillRect(x, y, w, 16);
+    g.fillStyle = '#ffffff'; g.fillText(text, x + 3, y + 2);
+  };
+  for (const v of xs) label(String(v), Math.round((v - x0) * unit) + 2, 0);
+  for (const v of ys) if ((v - y0) * unit > 16) label(String(v), 0, Math.round((v - y0) * unit) + 2);
+  const blob = await cv.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
+  const out = new Uint8Array(await blob.arrayBuffer());
+  let s = '';
+  for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));
+  return btoa(s);
+}`;
+
+/** A grid step that gives about `lines` lines across `span` units: 10, 20, 25, 50, 100, 200 or 250. */
+export function gridStep(span: number, lines = 8): number {
+  const want = span / lines;
+  return [10, 20, 25, 50, 100, 200, 250].find((s) => s >= want) ?? 250;
+}
+
+/**
+ * Draw the grid on a JPEG. (x0, y0) is the picture's top-left corner and `perPx` the units per picture pixel, both
+ * in the full screenshot's pixels: a region zoomed 3× has perPx 1/3, and its labels still read as click targets.
+ */
+export async function withGrid(
+  page: Page,
+  image: ImageData,
+  o: { x0: number; y0: number; perPx: number; step: number },
+): Promise<ImageData> {
+  const arg = JSON.stringify({ data: image.data, ...o });
+  const data = (await page.evaluate(`(${ANNOTATE})(${arg})`)) as string;
+  return { mediaType: 'image/jpeg', data };
+}

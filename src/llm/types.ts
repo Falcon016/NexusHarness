@@ -6,6 +6,12 @@ export interface ImageData {
   mediaType: string;
   /** base64 payload */
   data: string;
+  /**
+   * What the picture is, said to the model just before it ("Zoomed in on 400,300 to 720,480, 4×"). A tool result
+   * can carry several images, and they reach the model after all of a turn's results: without a caption it can't
+   * tell which is which.
+   */
+  caption?: string;
 }
 
 export type ContentBlock =
