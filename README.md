@@ -58,7 +58,10 @@ It has **no default model**: you pick one, and the harness reads that model's re
   real time (held keys, clicks at a point) and returns the recording as one grid of frames.
 - **Game development it can check on its own.** Playtests (`*.playtest.json`) open the game, play timed steps and
   check its state; `nexus playtest` runs them as a `/goal` gate, and a failed one comes back with frames of what
-  went wrong. `video_frames` looks at video clips. The `game-dev` skill has the method.
+  went wrong. `video_frames` looks at video clips. For detail, screenshots zoom into a region, draw a coordinate
+  grid, or compare before and after; `browser_resize` matches your window and screen density; and an image path
+  in your message (`@shot.png`, or one dragged into the terminal) is attached so the model sees what you see.
+  The `game-dev` skill has the method.
   [Details](docs/game-testing.md).
 - **Collaborative swarms that behave like normal sessions.** `/swarm trio` starts several agents in one shared channel.
   They message each other, hand off work and share notes; you watch live and can interject (`@builder use the new API`).

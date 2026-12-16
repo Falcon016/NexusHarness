@@ -372,7 +372,8 @@ describe('progress and unknown servers', () => {
       expect(r.budget).toBeUndefined();
     }
     expect(served[WRAPPED]!.messages.at(-1)).toMatchObject({ role: 'user' });
-    expect(JSON.stringify(served[AFTER_IMAGE]!.messages)).toContain('(image output from tool)');
+    // Each tool image after a line naming its tool and what it shows (see wire.ts imageCaption).
+    expect(JSON.stringify(served[AFTER_IMAGE]!.messages)).toMatch(/"text":"Image from [a-z_]+: /);
   });
 
   it('progress is asked for only when the server is llama.cpp, whatever the reasoning format', () => {
@@ -451,7 +452,8 @@ describe('the wire format', () => {
       {
         role: 'user',
         content: [
-          { type: 'text', text: '(image output from tool)' },
+          // Since images got captions: a line naming the tool and what the image is, before each one.
+          { type: 'text', text: 'Image from read: result d' },
           { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
         ],
       },

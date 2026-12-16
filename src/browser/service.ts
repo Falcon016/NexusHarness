@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import type * as PlaywrightModule from 'playwright-core';
-import type { BrowserContext, Page } from 'playwright-core';
+import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import type { Config } from '../config/schema.js';
 import type { ImageData } from '../llm/types.js';
 import { Emitter } from '../util/emitter.js';
@@ -18,6 +18,8 @@ import { truncateMiddle } from '../util/text.js';
 import { wrapUntrusted } from '../util/untrusted.js';
 import {
   contactSheet,
+  gridStep,
+  withGrid,
   VISUAL,
   type Visual,
   describeStep,
@@ -94,6 +96,8 @@ export function browserCandidates(
 
 /** Screenshots for the model: at most this wide (CSS pixels), and a full page at most this tall. */
 const SHOT_WIDTH = 1280;
+/** JPEG quality of screenshots: thin edges and light gradients survive at 90 and blur at 70. */
+const SHOT_QUALITY = 90;
 const SHOT_FULL_HEIGHT = 4000;
 const SHOT_TIMEOUT_MS = 15_000;
 
@@ -414,7 +418,7 @@ export class BrowserService {
       await this.settle(page);
       try {
         const shot = await this.capture(page, false);
-        images = [shot.image];
+        images = [{ ...shot.image, caption: `the page after: ${text.split('\n')[0]} (${shot.note})` }];
         out +=
           `\n\nScreenshot attached (${shot.note}): ` +
           (coverage >= VISUAL_COVERAGE
@@ -618,7 +622,10 @@ export class BrowserService {
       const crop = v.cover >= VISUAL_COVERAGE && v.w * v.h < 0.9 ? v : undefined;
       try {
         const sheet = await contactSheet(page, picked, labels, SHOT_WIDTH, crop);
-        images.push(sheet.image);
+        images.push({
+          ...sheet.image,
+          caption: `a recording of the play: ${picked.length} frames, left to right, top to bottom, each labelled under it with its number, time and step`,
+        });
         if (crop)
           lines.push(
             '',
@@ -631,14 +638,15 @@ export class BrowserService {
             `time and the step running then (${recorded.length} painted in all; a page that did not change repeats a frame).`,
         );
       } catch {
-        images.push(last.image);
+        images.push({ ...last.image, caption: `the page at the end of the play (${last.note})` });
         lines.push('', `The frames could not be put together; this is the last one (${last.note}).`);
       }
     } else {
-      images.push(last.image);
+      images.push({ ...last.image, caption: `the page at the end of the play (${last.note})` });
       lines.push('', `Screenshot at the end (${last.note}).`);
     }
-    for (const s of outcome.shots.slice(0, 2)) images.push(s.image);
+    for (const s of outcome.shots.slice(0, 2))
+      images.push({ ...s.image, caption: `the screenshot "${s.name}"` });
     if (outcome.shots.length)
       lines.push(
         `Screenshots taken: ${outcome.shots.map((s) => `"${s.name}"`).join(', ')} (after the recording, in order).`,
@@ -751,28 +759,27 @@ export class BrowserService {
     let data: string;
     try {
       // Chrome draws the picture at the size asked for, so nothing has to be resized afterwards.
-      const cdp = await page.context().newCDPSession(page);
-      try {
-        const r = await withTimeout(
+      const r = await this.withSession(page, (cdp) =>
+        withTimeout(
           cdp.send('Page.captureScreenshot', {
             format: 'jpeg',
-            quality: 70,
+            // High enough that thin edges and smooth light gradients survive: what alignment and lighting are
+            // judged by. (The model's cost is the picture's size, not its file size.)
+            quality: SHOT_QUALITY,
             clip,
             captureBeyondViewport: fullPage,
           }),
           SHOT_TIMEOUT_MS,
           'Screenshot',
-        );
-        data = r.data;
-      } finally {
-        await cdp.detach().catch(() => {});
-      }
+        ),
+      );
+      data = r.data;
     } catch (e) {
       if (/timeout|timed out/i.test((e as Error).message)) throw e;
       // Not Chromium's protocol (or it refused): Playwright's own, in CSS pixels, without the scaling.
       const buf = await page.screenshot({
         type: 'jpeg',
-        quality: 70,
+        quality: SHOT_QUALITY,
         scale: 'css',
         timeout: SHOT_TIMEOUT_MS,
         ...(fullPage ? { fullPage: true, clip: { x: 0, y: 0, width: m.w, height } } : {}),
@@ -785,6 +792,170 @@ export class BrowserService {
     if (scale < 1) notes.push(`scaled to ${Math.round(scale * 100)}% of the ${m.w}px-wide window`);
     if (fullPage && m.docH > height) notes.push(`the top ${height}px of a ${m.docH}px page`);
     return { image: { mediaType: 'image/jpeg', data }, note: notes.join(', ') };
+  }
+
+  /**
+   * Each page's latest screenshot the model asked for, for a before/after comparison. Not the ones that come with
+   * actions: reloading after a change takes one, and comparing with that would be after against after.
+   */
+  private lastShots = new WeakMap<Page, { image: ImageData; at: number; url: string }>();
+
+  /**
+   * A screenshot that looks closer: `region` [x, y, w, h] in the latest screenshot's pixels, captured again at up to
+   * 4× (the page re-drawn at that size, so text and edges are sharp, and a canvas enlarged) and up to 1280 pixels
+   * on its longest side; `grid` draws a labelled coordinate grid over it; `compare` puts the previous screenshot of
+   * the page next to this one.
+   */
+  async look(opts: {
+    fullPage?: boolean;
+    region?: [number, number, number, number];
+    grid?: boolean;
+    compare?: boolean;
+  }): Promise<Action> {
+    const page = await this.ensure();
+    this.emit({ type: 'action', text: opts.region ? `zoom ${opts.region.join(',')}` : 'screenshot' });
+    const before = this.lastShots.get(page);
+    if (opts.region) {
+      const [x, y, w, h] = opts.region;
+      const m = (await page.evaluate(
+        '({ w: window.innerWidth, h: window.innerHeight, x: window.scrollX, y: window.scrollY, dpr: window.devicePixelRatio || 1 })',
+      )) as { w: number; h: number; x: number; y: number; dpr: number };
+      const shotScale = Math.min(1, SHOT_WIDTH / Math.max(1, m.w));
+      // The region in CSS pixels, kept inside the window.
+      const cx = Math.max(0, x / shotScale),
+        cy = Math.max(0, y / shotScale);
+      const cw = Math.min(m.w - cx, w / shotScale),
+        ch = Math.min(m.h - cy, h / shotScale);
+      if (cw < 4 || ch < 4)
+        throw new BrowserError(`The region ${opts.region.join(',')} is outside the window.`);
+      const zoom = Math.max(1, Math.min(4, SHOT_WIDTH / Math.max(cw, ch)));
+      const r = await this.withSession(page, (cdp) =>
+        withTimeout(
+          cdp.send('Page.captureScreenshot', {
+            format: 'jpeg',
+            quality: SHOT_QUALITY,
+            clip: { x: m.x + cx, y: m.y + cy, width: cw, height: ch, scale: zoom / m.dpr },
+          }),
+          SHOT_TIMEOUT_MS,
+          'Screenshot',
+        ),
+      );
+      const data = r.data;
+      let image: ImageData = { mediaType: 'image/jpeg', data };
+      // Back in screenshot pixels: where the region starts, and how many screenshot pixels one picture pixel is.
+      const x0 = cx * shotScale,
+        y0 = cy * shotScale,
+        perPx = shotScale / zoom;
+      if (opts.grid) image = await withGrid(page, image, { x0, y0, perPx, step: gridStep(cw * shotScale) });
+      const pw = Math.round(cw * zoom),
+        ph = Math.round(ch * zoom);
+      const caption =
+        `a close-up of ${Math.round(x0)},${Math.round(y0)} to ${Math.round(x0 + cw * shotScale)},` +
+        `${Math.round(y0 + ch * shotScale)} of the screenshot, ${zoom.toFixed(1)}× larger` +
+        (opts.grid ? ", with a grid labelled in the full screenshot's pixels" : '');
+      return {
+        text:
+          `Zoomed in on ${Math.round(x0)},${Math.round(y0)} to ${Math.round(x0 + cw * shotScale)},` +
+          `${Math.round(y0 + ch * shotScale)} of the screenshot, ${zoom.toFixed(1)}× (${pw}×${ph}).` +
+          (opts.grid ? " The grid is labelled in the full screenshot's pixels: click at those." : '') +
+          (m.dpr < zoom ? ' A canvas is enlarged, not re-drawn, beyond its own pixels.' : '') +
+          this.errorsOf(page),
+        images: [{ ...image, caption }],
+      };
+    }
+    let shot = await this.screenshot(opts.fullPage ?? false);
+    const plain = shot.image;
+    const images: ImageData[] = [];
+    let text = `Screenshot of ${page.url()} (${shot.note}).`;
+    if (opts.grid && !opts.fullPage) {
+      const w = Number((shot.note.match(/^(\d+)×/) ?? [])[1]) || SHOT_WIDTH;
+      shot = {
+        ...shot,
+        image: await withGrid(page, shot.image, { x0: 0, y0: 0, perPx: 1, step: gridStep(w, 12) }),
+      };
+      text += ' A coordinate grid is drawn over it, labelled in screenshot pixels.';
+    }
+    if (opts.compare) {
+      if (before && before.url === page.url()) {
+        const sheet = await contactSheet(
+          page,
+          [
+            { data: before.image.data, t: 0 },
+            { data: plain.data, t: 0 },
+          ],
+          [`before (${((Date.now() - before.at) / 1000).toFixed(0)}s ago)`, 'now'],
+          SHOT_WIDTH,
+        );
+        images.push({
+          ...sheet.image,
+          caption: `two screenshots of ${page.url()} side by side: before (left, ${((Date.now() - before.at) / 1000).toFixed(0)}s ago) and now (right)`,
+        });
+        text +=
+          ' Side by side with the previous screenshot of this page: before on the left, now on the right.';
+      } else {
+        images.push({ ...shot.image, caption: text });
+        text +=
+          ' (No earlier screenshot of this page to compare with: take one before a change, then compare after.)';
+      }
+    } else images.push({ ...shot.image, caption: text });
+    if (!opts.fullPage) this.lastShots.set(page, { image: plain, at: Date.now(), url: page.url() });
+    return { text: text + this.errorsOf(page), images };
+  }
+
+  /** The sessions holding a page's pixel-ratio override (see resize). */
+  private densitySessions = new WeakMap<
+    Page,
+    { cdp: CDPSession; width: number; height: number; ratio: number }
+  >();
+
+  /**
+   * Run `fn` with a DevTools session on the page: the one holding its pixel-ratio override if there is one. Chrome
+   * takes a scaled screenshot by changing the page's device metrics for a moment and restoring what *that*
+   * session had set, so a capture through any other session would drop the override.
+   */
+  private async withSession<T>(page: Page, fn: (cdp: CDPSession) => Promise<T>): Promise<T> {
+    const held = this.densitySessions.get(page)?.cdp;
+    if (held) return fn(held);
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      return await fn(cdp);
+    } finally {
+      await cdp.detach().catch(() => {});
+    }
+  }
+
+  /**
+   * Set the page's size in CSS pixels, and optionally its pixel ratio, to see it as the user does: layout and
+   * alignment can depend on the size, and a HiDPI screen (ratio 1.25–2) shows a game drawn with more pixels than a
+   * plain one. A game reads the ratio when it starts, so it takes a reload.
+   */
+  async resize(width: number, height: number, pixelRatio?: number): Promise<Action> {
+    const page = await this.ensure();
+    this.emit({ type: 'action', text: `resize ${width}×${height}${pixelRatio ? ` @${pixelRatio}x` : ''}` });
+    if (pixelRatio) {
+      // Chrome drops an override when the session that set it closes: this one stays open with the page.
+      const cdp = this.densitySessions.get(page)?.cdp ?? (await page.context().newCDPSession(page));
+      this.densitySessions.set(page, { cdp, width, height, ratio: pixelRatio });
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        deviceScaleFactor: pixelRatio,
+        mobile: false,
+      });
+    } else {
+      const d = this.densitySessions.get(page);
+      this.densitySessions.delete(page);
+      await d?.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+      await d?.cdp.detach().catch(() => {});
+      await page.setViewportSize({ width, height });
+    }
+    return this.afterAction(
+      page,
+      `Resized the page to ${width}×${height}` +
+        (pixelRatio
+          ? ` at ${pixelRatio}× pixel density. A game reads it when it starts: reload the page (browser_navigate to it again) so it draws at it.`
+          : ''),
+    );
   }
 
   async tabs(action: 'list' | 'new' | 'select' | 'close', index?: number, url?: string): Promise<string> {

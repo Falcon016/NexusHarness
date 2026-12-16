@@ -11,10 +11,12 @@ import { THINK_NOTE } from './thinking.js';
 export const TODO_CHECK = '[Task list check]';
 /** Sent before the next request after the user changes the approval mode or sandbox. */
 export const SETTINGS_NOTE = '[Settings changed]';
+/** The line before an image the user's message pointed to (attachments.ts): the user's words are the text before. */
+export const ATTACHED_NOTE = '[The user attached ';
 /** Starts the message that stands in for the conversation before a compaction. */
 export const SUMMARY_NOTE = '[Summary of the earlier conversation';
 
-const NOTES = [TODO_CHECK, SETTINGS_NOTE, TOOL_CALL_NOTE, LOOP_NOTE, THINK_NOTE];
+const NOTES = [TODO_CHECK, SETTINGS_NOTE, TOOL_CALL_NOTE, LOOP_NOTE, THINK_NOTE, ATTACHED_NOTE];
 
 /** A note from the harness to the model, never shown as something the user said. */
 export const isHarnessNote = (text: string): boolean => NOTES.some((n) => text.startsWith(n));

@@ -180,7 +180,13 @@ export const videoFramesTool = defineTool({
             : `One frame, at ${times[got[0]!]!.toFixed(2)}s.`) +
           (got.length < times.length ? ` (${times.length - got.length} could not be read.)` : '') +
           ' For a closer look at a moment, ask again with from/to around it.',
-        images: [{ mediaType: 'image/jpeg', data }],
+        images: [
+          {
+            mediaType: 'image/jpeg',
+            data,
+            caption: `frames of ${input.path}, left to right, top to bottom: ${list}`,
+          },
+        ],
       };
     } catch (e) {
       return { content: (e as Error).message, isError: true };

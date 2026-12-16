@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import type { ReasoningReplay } from '../llm/wire.js';
 import type { Config } from '../config/schema.js';
 import { assemble } from '../llm/assemble.js';
@@ -47,6 +48,7 @@ import type { Session } from './session.js';
 import type { HistorySource } from './history.js';
 import { draftInfo } from './draft.js';
 import { MAX_TEXT_CALL_NOTES, textCallNote, textToolCalls } from './textcalls.js';
+import { withAttachedImages } from './attachments.js';
 import { TODO_CHECK } from './notes.js';
 import type { MeshService } from '../mesh/tasks.js';
 import {
@@ -74,6 +76,7 @@ import type { SkillAccess } from '../tools/types.js';
 import { bashTool } from '../tools/bash.js';
 import {
   continuation,
+  GOAL_TAG,
   IDLE_NUDGE_AFTER,
   judgePrompt,
   kickoff,
@@ -114,6 +117,8 @@ export type AgentEvent =
   | { type: 'queued'; count: number }
   | { type: 'paused'; reason: string }
   | { type: 'status'; text: string }
+  /** Images the user's message pointed to, attached to it (see attachments.ts). */
+  | { type: 'attached'; files: string[] }
   | { type: 'error'; message: string }
   /**
    * The session goal changed or is being checked. `message`: what happened, in words for the transcript.
@@ -884,13 +889,25 @@ export class Agent {
     return this.running ? new Promise((r) => this.idleWaiters.push(r)) : Promise.resolve();
   }
 
+  /**
+   * A message from the user as content: the text, and the images it points to (a path to a screenshot), so the
+   * model sees the picture the user means. Not for the harness's own messages, and not when the model can't see.
+   */
+  private userContent(text: string): ContentBlock[] {
+    if (this.o.model.vision === false || text.startsWith(GOAL_TAG)) return [{ type: 'text', text }];
+    const { blocks, attached } = withAttachedImages(text, {
+      cwd: this.o.cwd,
+      check: (p) => this.o.sandbox.checkPath(p, 'read'),
+      home: homedir(),
+    });
+    if (attached.length) this.emit({ type: 'attached', files: attached });
+    return blocks;
+  }
+
   private drainSteering(): void {
     let any = false;
     while (this.steering.length) {
-      this.o.session.append(
-        { role: 'user', content: [{ type: 'text', text: this.steering.shift()! }] },
-        this.id,
-      );
+      this.o.session.append({ role: 'user', content: this.userContent(this.steering.shift()!) }, this.id);
       any = true;
     }
     if (any) {
@@ -1077,7 +1094,7 @@ export class Agent {
       // Anything typed while a previous turn was paused goes first, in the order it was typed.
       this.drainSteering();
       this.o.session.append(
-        { role: 'user', content: typeof input === 'string' ? [{ type: 'text', text: input }] : input },
+        { role: 'user', content: typeof input === 'string' ? this.userContent(input) : input },
         this.id,
       );
       this.keyStep = 'new message';
@@ -1089,7 +1106,7 @@ export class Agent {
         const next = this.followUps.shift();
         if (!next) break;
         this.emitQueue();
-        this.o.session.append({ role: 'user', content: [{ type: 'text', text: next }] }, this.id);
+        this.o.session.append({ role: 'user', content: this.userContent(next) }, this.id);
         this.keyStep = 'new message';
       }
       if (!signal.aborted && this.o.learner) await this.learnFromTurn(input, stop, signal);

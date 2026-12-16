@@ -686,6 +686,12 @@ export class UiStore {
         // transcript. As a label it stuck there until the turn ended, long after it stopped being true.
         this.notice(e.text, 'info');
         break;
+      case 'attached':
+        this.notice(
+          `Attached ${e.files.length === 1 ? 'the image' : `${e.files.length} images`} ${e.files.join(', ')}: the model sees ${e.files.length === 1 ? 'it' : 'them'} with your message.`,
+          'info',
+        );
+        break;
       case 'error':
         this.notice(e.message, 'error');
         break;
