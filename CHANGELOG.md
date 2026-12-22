@@ -4,6 +4,26 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Tools tell the model what to do next.** See [docs/tool-feedback.md](docs/tool-feedback.md).
+  - `edit`: a failed match says why (tabs or spaces, copied line numbers, changed text) and shows the real lines.
+    Matching itself is as strict as before.
+  - `write` and `edit` report a syntax error the change left behind, with its line (JavaScript, TypeScript, JSON,
+    scripts in HTML, Python).
+  - `read` pages long files by whole lines and gives the next offset. Before, the middle was cut out unmarked.
+  - `bash` keeps the start and the end of long output, with all of it in a file, and returns when a server is started
+    in the background instead of waiting for the timeout.
+  - `grep` says how many files it searched, names files it skipped for size, and accepts `(?i)`.
+  - A parameter a tool doesn't have is an error that lists the right ones, not silently dropped.
+- **Fewer turns that stop early.** An empty reply, or one that announces a step and ends, is sent back with a short
+  note (at most twice each per message). A connection lost in the middle of the work is tried again, and a server that
+  is still loading its model is waited for.
+- **Compaction keeps your messages and the list of changed files word for word**, next to the summary.
+- **Two skills**, `build-feature` and `write-tests`, and two playbooks in `game-dev`: three.js and game feel.
+- **Fixed:** edits and rewrites dropped a script's executable bit and changed line endings; a one-line edit in a long
+  file was counted as a full rewrite; a model could overwrite a secret with `[REDACTED]`; long words containing `sk-`
+  were redacted; a failed edit was filed as a lesson about the project instead of the model.
+- **Security:** some commands that write files or start programs (`rg --pre`, `sort -o`, `git branch new`) counted as
+  read-only and ran without asking; `web_fetch` accepted some private addresses written as IPv6, and had no timeout.
 - **Models see detail in screenshots.**
   - `browser_screenshot` can zoom into a `region` (re-drawn at up to 4×), draw a labelled coordinate `grid`, or
     `compare` with the previous screenshot side by side.

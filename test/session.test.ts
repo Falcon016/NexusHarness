@@ -5,7 +5,7 @@ import { compact } from '../src/agent/compaction.js';
 import { sanitizeMessages } from '../src/agent/context.js';
 import { Session } from '../src/agent/session.js';
 import type { Message } from '../src/llm/types.js';
-import { applyEdit } from '../src/tools/fs-tools.js';
+import { applyEdit } from '../src/tools/edit-match.js';
 import { unifiedDiff } from '../src/util/diff.js';
 import { globMatch } from '../src/util/glob.js';
 import { say, ScriptedProvider, tmpWorkspace } from './helpers.js';

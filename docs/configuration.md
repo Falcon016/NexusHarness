@@ -120,6 +120,8 @@ port is also 11434, so if you run llama.cpp there, override `providers.llamacpp.
   | Skill               | For                                                                                     |
   | ------------------- | --------------------------------------------------------------------------------------- |
   | `it-admin`          | Sysadmin work on Linux, Windows, macOS: read-only snapshot scripts and nine playbooks   |
+  | `build-feature`     | Large work from request to checked result, in working slices                            |
+  | `write-tests`       | Tests that can fail, in the project's own framework                                     |
   | `debugging`         | Reproduce, narrow down, fix the cause and prove it                                      |
   | `pr-review`         | Review a pull request or branch with findings by severity                               |
   | `pre-commit-review` | Run the checks, read the diff, write the commit message                                 |

@@ -1,5 +1,6 @@
 import type { ApprovalMode, Rule } from '../config/schema.js';
-import { diskFormatReason, escalationReason, hardDenyReason, isReadOnlyCommand } from '../tools/bash.js';
+import { diskFormatReason, escalationReason, hardDenyReason } from '../tools/bash.js';
+import { isReadOnlyCommand } from './read-only.js';
 import type { AnyTool } from '../tools/types.js';
 import { globMatch } from '../util/glob.js';
 

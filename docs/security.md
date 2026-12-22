@@ -13,7 +13,7 @@ what it defends against, how, and — just as important — what it does **not**
 | A cloned repo ships config that auto-approves or runs code                | Project config is _restricted_ until `nexus trust`: only deny/ask rules, extra deny-paths, host blocks are honoured; project skills, extensions, prompts and `SYSTEM.md` are not loaded          |
 | Secrets leak to the model provider or the session log                     | Output redaction (token shapes + secret-named env values); child processes get a scrubbed environment; `.env`, `*.pem`, SSH keys are deny-listed by default                                      |
 | Agent reads/writes outside the project                                    | `guard`: realpath-resolved path confinement (symlinks/junctions can't escape), Windows device/ADS paths rejected                                                                                 |
-| SSRF via `web_fetch` (cloud metadata, localhost services)                 | Private, loopback, link-local and metadata addresses are refused, re-checked on every redirect                                                                                                   |
+| SSRF via `web_fetch` (cloud metadata, localhost services)                 | Private, loopback, link-local and metadata addresses are refused, also when written as IPv6 (mapped, NAT64, 6to4), re-checked on every redirect                                                  |
 | Browser navigates somewhere it shouldn't                                  | Scheme allow-list (http/https), metadata addresses blocked, `allowedHosts`/`blockedHosts` enforced at the network layer on every document request                                                |
 | Two agents corrupt each other's edits                                     | Per-file async locks, atomic writes, mtime checks that refuse stale edits                                                                                                                        |
 | Runaway agent loops / chatter                                             | Iteration cap per turn; swarm message budget that only a human message resets                                                                                                                    |
@@ -26,6 +26,21 @@ what it defends against, how, and — just as important — what it does **not**
 not sandbox the shell: a `bash` command can `curl` your data somewhere or read `~/.ssh` if you approve it. In `ask`
 and `edits` modes you see every such command first; in `auto` mode you do not. If you want auto-approval for
 untrusted work, use `--sandbox container`.
+
+## Commands that run without asking
+
+In `ask` and `edits` mode, commands that only read (`ls`, `grep`, `git log`, `cat a | sort`) run without a question. The
+command is split into words the way the shell does it, and every program must be on a short list, without the options
+that make it write a file or start another program (`rg --pre`, `sort -o`, `find -exec`, `git branch <name>`).
+Substitution, redirection to a file, groups and anything else the check doesn't fully understand is asked about.
+
+## Secrets in files
+
+Secrets in tool output reach the model as `[REDACTED]`. A `write` or `edit` that would put that text where the file has a
+real secret is refused, so a key can't be lost that way.
+
+Long command output is saved, already redacted, to `<temp>/nexusharness/output/` (folder `0700`, files `0600`, the newest
+20 kept).
 
 ## Bypass mode
 

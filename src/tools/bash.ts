@@ -1,16 +1,40 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { z } from 'zod';
 import { detectShell, killTree } from '../sandbox/shell.js';
 import { redact } from '../util/redact.js';
-import { truncateHead } from '../util/text.js';
+import { cleanOutput, HeadTail, saveOutput } from './output.js';
 import { defineTool } from './types.js';
 
-const MAX_BUFFER = 1_000_000;
 const OUTPUT_LIMIT = 30_000;
+/** After the shell has exited: how long its output may stay quiet, and how long to wait for it at most. */
+const QUIET_MS = 250;
+const LINGER_MS = 2000;
+
+/** Commands left running in the background, stopped with the harness: their output pipe ends with it anyway. */
+const background = new Set<number>();
+let watchingExit = false;
+function leaveRunning(child: ChildProcess): void {
+  if (!child.pid) return;
+  if (!watchingExit) {
+    watchingExit = true;
+    process.once('exit', () => background.forEach((pid) => killTree(pid)));
+  }
+  const pid = child.pid;
+  background.add(pid);
+  // Keep reading, so it does not block on a full pipe; and do not keep the harness open for it.
+  for (const s of [child.stdout, child.stderr]) {
+    s?.removeAllListeners('data');
+    s?.on('error', () => undefined);
+    s?.resume();
+    (s as unknown as { unref?: () => void } | null)?.unref?.();
+  }
+  child.once('close', () => background.delete(pid));
+}
 
 export const bashTool = defineTool({
   name: 'bash',
-  description: `Run a shell command in the workspace and return its combined output and exit code. Each call is a fresh shell (no state carries over), so use absolute paths or chain with &&. Shell on this machine: ${detectShell().name}. Commands that wait for input will hang until the timeout; pass non-interactive flags. Output is truncated to the last ${OUTPUT_LIMIT} characters.`,
+  description: `Run a shell command in the workspace and return its combined output and exit code. Each call is a fresh shell (no state carries over), so use absolute paths or chain with &&. Shell on this machine: ${detectShell().name}. Commands that wait for input will hang until the timeout; pass non-interactive flags. Start a server or watcher in the background, with its output in a file (\`npm run dev > dev.log 2>&1 &\`). Long output is shortened in the middle and saved in full to a file named in the result.`,
   risk: 'exec',
   schema: z.object({
     command: z.string().min(1).describe('The command to run'),
@@ -30,26 +54,27 @@ export const bashTool = defineTool({
         detached: process.platform !== 'win32',
         windowsHide: true,
       });
-      let buf = '';
-      let dropped = 0;
+      const buf = new HeadTail();
       let timedOut = false;
       let aborted = false;
+      let done = false;
       let lastProgress = 0;
+      let lastData = 0;
 
-      const onData = (d: Buffer) => {
-        buf += d.toString('utf8');
-        if (buf.length > MAX_BUFFER) {
-          dropped += buf.length - MAX_BUFFER;
-          buf = buf.slice(buf.length - MAX_BUFFER);
-        }
-        const now = Date.now();
-        if (now - lastProgress > 100) {
-          lastProgress = now;
-          ctx.progress(redact(buf.slice(-2000)));
-        }
+      const read = (stream: NodeJS.ReadableStream) => {
+        // One decoder per stream: a character can arrive in two pieces.
+        const decoder = new StringDecoder('utf8');
+        stream.on('data', (d: Buffer) => {
+          buf.add(decoder.write(d));
+          const now = (lastData = Date.now());
+          if (now - lastProgress > 100) {
+            lastProgress = now;
+            ctx.progress(redact(buf.end(2000)));
+          }
+        });
       };
-      child.stdout.on('data', onData);
-      child.stderr.on('data', onData);
+      read(child.stdout);
+      read(child.stderr);
 
       const kill = () => {
         killTree(child.pid);
@@ -65,93 +90,50 @@ export const bashTool = defineTool({
       };
       ctx.signal.addEventListener('abort', onAbort, { once: true });
 
-      const finish = (code: number | null, err?: Error) => {
+      const finish = (code: number | null, how: { err?: Error; running?: boolean } = {}) => {
+        if (done) return;
+        done = true;
         clearTimeout(timer);
+        clearInterval(linger);
         ctx.signal.removeEventListener('abort', onAbort);
-        let out = redact(buf);
-        if (dropped) out = `[… ${dropped} earlier characters dropped …]\n${out}`;
-        out = truncateHead(out, OUTPUT_LIMIT);
-        if (err) return resolve({ content: `Failed to start command: ${err.message}`, isError: true });
+        if (how.err)
+          return resolve({ content: `Failed to start command: ${how.err.message}`, isError: true });
+        const full = redact(cleanOutput(buf.text()));
+        const limit = Math.min(OUTPUT_LIMIT, Math.max(1000, (ctx.outputLimit ?? OUTPUT_LIMIT) - 400));
+        const out = full.length > limit ? saveOutput(full, limit) : full;
         if (aborted) return resolve({ content: `${out}\n[interrupted by user]`.trim(), isError: true });
         if (timedOut)
           return resolve({
-            content: `${out}\n[timed out after ${timeout}ms and was killed]`.trim(),
+            content:
+              `${out}\n[timed out after ${timeout}ms and was killed. If it is a server or watcher, start it in the ` +
+              'background with its output in a file; if it needs longer, set timeout_ms]'.trim(),
             isError: true,
           });
-        const status = code === 0 ? '' : `\n[exit code ${code}]`;
+        const status =
+          (code === 0 ? '' : `\n[exit code ${code}]`) +
+          (how.running
+            ? '\n[a background process is still running; what it prints from here on is not shown. Send its output to a file to read it later]'
+            : '');
         resolve({ content: (out + status).trim() || '(no output)', isError: code !== 0 });
       };
-      child.on('error', (e) => finish(null, e));
+
+      // `close` waits for everything that holds the output, a server started with & included. Once the shell itself
+      // has exited and the output has gone quiet, the command is finished.
+      let linger: NodeJS.Timeout | undefined;
+      child.on('exit', (code) => {
+        const since = Date.now();
+        linger = setInterval(() => {
+          const now = Date.now();
+          if (now - Math.max(since, lastData) < QUIET_MS && now - since < LINGER_MS) return;
+          leaveRunning(child);
+          finish(code, { running: true });
+        }, 50);
+      });
+      child.on('error', (err) => finish(null, { err }));
       child.on('close', (code) => finish(code));
     });
   },
 });
-
-/**
- * Commands that only inspect state. These are auto-approved in `ask` mode.
- * Deliberately conservative: anything with redirection, substitution or chaining outside plain
- * pipes of known read-only commands falls through to normal approval.
- */
-const READ_ONLY = new Set([
-  'ls',
-  'dir',
-  'pwd',
-  'cat',
-  'head',
-  'tail',
-  'wc',
-  'grep',
-  'rg',
-  'echo',
-  'which',
-  'where',
-  'whoami',
-  'date',
-  'uname',
-  'file',
-  'stat',
-  'tree',
-  'du',
-  'df',
-  'sort',
-  'uniq',
-  'cut',
-  'basename',
-  'dirname',
-  'type',
-]);
-const READ_ONLY_GIT = new Set([
-  'status',
-  'diff',
-  'log',
-  'show',
-  'branch',
-  'remote',
-  'rev-parse',
-  'ls-files',
-  'blame',
-  'describe',
-]);
-
-export function isReadOnlyCommand(command: string): boolean {
-  if (/[<>`\n\r]|\$\(|\$\{/.test(command)) return false;
-  if (/(^|[^|])&(?!&)/.test(command)) return false;
-  const segments = command.split(/\|\||&&|;|\|/).map((s) => s.trim());
-  return segments.every((seg) => {
-    const [bin, sub, ...rest] = seg.split(/\s+/);
-    if (!bin) return false;
-    if (bin === 'git') {
-      return (
-        !!sub &&
-        READ_ONLY_GIT.has(sub) &&
-        !rest.some((a) => /^(--output|-o|--ext-diff)/.test(a)) &&
-        !(sub === 'branch' && rest.some((a) => /^-[dDmMcC]|--delete|--move|--copy/.test(a)))
-      );
-    }
-    if (bin === 'find') return !/-(exec|execdir|delete|ok|fprint)/.test(seg);
-    return READ_ONLY.has(bin);
-  });
-}
 
 /**
  * Patterns that are never run. `bypass: true` marks the ones bypass mode lets through: clearing out the working

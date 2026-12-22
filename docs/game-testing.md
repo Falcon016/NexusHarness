@@ -173,4 +173,8 @@ A short skill teaches the method:
 - reading the frames for the bugs that matter;
 - turning every bug found into a playtest.
 
-It loads when the agent works on a game.
+It loads when the agent works on a game. Two playbooks in it are read only when they fit:
+
+- `playbooks/threejs.md`, for 3D games: directions, one sun for light, shadows and sky, aligning parts by measuring,
+  endless worlds without seams, speed, and what the usual symptoms mean;
+- `playbooks/game-feel.md`: starting numbers for movement and jumps, feedback for every action, difficulty.

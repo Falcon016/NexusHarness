@@ -29,9 +29,13 @@ It has **no default model**: you pick one, and the harness reads that model's re
   Messages you type meanwhile are queued, not lost. [Details](docs/compaction.md).
 - **Telegram.** `nexus telegram` runs a private bot so you can hand the agent tasks from your phone, with approvals as
   buttons. `nexus setup` connects it and finds your account for you. [Details](docs/telegram.md).
+- **Built to help local models get it right.** A failed edit says why it didn't match and shows the real text. A file
+  that no longer parses after an edit is reported at once, with the line. Long files come in pages, and long command
+  output keeps its first error. An empty reply, a step announced but not done, or a dropped connection no longer
+  ends the work. [Details](docs/tool-feedback.md).
 - **Built-in skills**, loaded only when a task needs them (`/skills` lists them): an IT admin toolkit (health
   snapshot scripts and playbooks for slow machines, full disks, networks, services, accounts, patching, security,
-  backups, Docker and Proxmox), debugging, PR and pre-commit reviews, security review, simplifying recent changes,
+  backups, Docker and Proxmox), building large features in slices, writing tests, debugging, PR and pre-commit reviews, security review, simplifying recent changes,
   web app testing, frontend design, office documents and PDFs, MCP servers, Python environments, writing
   `AGENTS.md`, picking up earlier work, guarding against prompt injection while browsing, and writing new
   skills.

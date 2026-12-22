@@ -1,12 +1,19 @@
-import { mkdir, readFile, rename, stat, writeFile, unlink } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { chmod, mkdir, open, readFile, rename, stat, writeFile, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { z } from 'zod';
 import { unifiedDiff } from '../util/diff.js';
 import { fileLocks } from '../util/mutex.js';
 import { newId } from '../util/id.js';
-import { defineTool, type ToolContext } from './types.js';
+import { redact } from '../util/redact.js';
+import { editFile, REDACTED } from './edit-match.js';
+import { missingPath } from './search-tools.js';
+import { syntaxNote } from './syntax.js';
+import { defineTool, type ToolContext, type ToolResult } from './types.js';
 
-const MAX_READ_BYTES = 256 * 1024;
+const MAX_READ_CHARS = 256 * 1024;
+/** Files up to this size are read whole; from a larger one, only the lines asked for. */
+const WHOLE_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_LINES = 2000;
 const MAX_LINE_CHARS = 2000;
 const IMAGE_TYPES: Record<string, string> = {
@@ -23,12 +30,18 @@ function isBinary(buf: Buffer): boolean {
   return false;
 }
 
-/** Atomic write: temp file in the same directory, then rename. Preserves nothing but content. */
+/** Atomic write: temp file in the same directory, then rename. An existing file keeps its permissions. */
 async function atomicWrite(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmp = join(dirname(path), `.${basename(path)}.${newId()}.tmp`);
+  const mode = await stat(path).then(
+    (st) => st.mode & 0o777,
+    () => undefined,
+  );
   try {
     await writeFile(tmp, content, 'utf8');
+    // A script stays executable. Not every filesystem has permissions to set.
+    if (mode !== undefined) await chmod(tmp, mode).catch(() => undefined);
     await rename(tmp, path);
   } catch (e) {
     await unlink(tmp).catch(() => undefined);
@@ -70,7 +83,8 @@ export const readTool = defineTool({
   describe: (i) => i.path,
   async execute(input, ctx) {
     const path = ctx.sandbox.checkPath(input.path, 'read');
-    const st = await stat(path);
+    const st = await stat(path).catch((e: NodeJS.ErrnoException) => e);
+    if (st instanceof Error) return missingPath('read', input.path, st, ctx);
     if (st.isDirectory()) return { content: `${input.path} is a directory; use the ls tool.`, isError: true };
     const type = IMAGE_TYPES[extname(path).toLowerCase()];
     if (type) {
@@ -79,31 +93,92 @@ export const readTool = defineTool({
       ctx.readState.set(path, st.mtimeMs);
       return { content: `Image ${input.path} (${st.size} bytes)`, images: [{ mediaType: type, data }] };
     }
-    if (st.size > MAX_READ_BYTES * 8)
-      return { content: `File is too large (${st.size} bytes). Use grep or read a range.`, isError: true };
-    const buf = await readFile(path);
-    if (isBinary(buf))
-      return { content: `${input.path} looks like a binary file (${st.size} bytes).`, isError: true };
-    ctx.readState.set(path, st.mtimeMs);
-    const lines = buf.toString('utf8').split(/\r?\n/);
     const start = (input.offset ?? 1) - 1;
     const limit = input.limit ?? MAX_LINES;
-    const slice = lines.slice(start, start + limit);
-    const width = String(start + slice.length).length;
-    let out = slice
-      .map(
-        (l, i) =>
-          `${String(start + i + 1).padStart(width)}\t${l.length > MAX_LINE_CHARS ? l.slice(0, MAX_LINE_CHARS) + '…' : l}`,
-      )
-      .join('\n');
-    if (out.length > MAX_READ_BYTES)
-      out = out.slice(0, MAX_READ_BYTES) + '\n… [output truncated; use offset/limit]';
-    if (start + slice.length < lines.length)
-      out += `\n… [${lines.length - start - slice.length} more lines; use offset=${start + slice.length + 1}]`;
-    if (!out) out = '(empty file)';
-    return { content: out };
+    const big = st.size > WHOLE_FILE_BYTES;
+    if (await startsBinary(path))
+      return { content: `${input.path} looks like a binary file (${st.size} bytes).`, isError: true };
+    // From a large file, one line more than asked for, to know whether there are more.
+    const { lines, first } = big
+      ? { lines: await linesFrom(path, start, limit + 1, ctx.signal), first: start }
+      : { lines: (await readFile(path, 'utf8')).replace(/^\uFEFF/, '').split(/\r?\n/), first: 0 };
+    ctx.readState.set(path, st.mtimeMs);
+    return { content: page(lines, first, start, limit, big, ctx.outputLimit) };
   },
 });
+
+/** The numbered lines that fit, and exactly which they are when that is not the whole file. */
+function page(
+  lines: string[],
+  first: number,
+  start: number,
+  limit: number,
+  big: boolean,
+  outputLimit?: number,
+): string {
+  const have = lines.slice(start - first, start - first + limit);
+  // The empty string after the last line break is not a line of its own.
+  const count = first + lines.length - (lines.at(-1) === '' ? 1 : 0);
+  if (!big && count === 0) return '(empty file)';
+  if (start >= count && start > 0)
+    return big
+      ? `The file has no line ${start + 1}: it ends before that.`
+      : `The file has only ${count} line${count === 1 ? '' : 's'}: offset ${start + 1} is past the end.`;
+  // Room for the note below the lines, and for what redaction adds.
+  const room = Math.min(MAX_READ_CHARS, Math.max(1000, (outputLimit ?? MAX_READ_CHARS) - 300));
+  const width = String(start + have.length).length;
+  const out: string[] = [];
+  let size = 0;
+  for (const [i, l] of have.entries()) {
+    const line = `${String(start + i + 1).padStart(width)}\t${l.length > MAX_LINE_CHARS ? l.slice(0, MAX_LINE_CHARS) + '…' : l}`;
+    if (out.length && size + line.length + 1 > room) break;
+    out.push(line);
+    size += line.length + 1;
+  }
+  const end = start + out.length;
+  if (end >= count) return out.join('\n');
+  const full = out.length < have.length; // it was the size that ended it, not the limit asked for
+  return (
+    `${out.join('\n')}\n… [lines ${start + 1}-${end}${big ? '' : ` of ${count}`}` +
+    `${full ? ', as many as fit in one result' : ''}; use offset=${end + 1} for more` +
+    `${full ? ', or grep to find the part you need' : ''}]`
+  );
+}
+
+async function startsBinary(path: string): Promise<boolean> {
+  const f = await open(path, 'r');
+  try {
+    const buf = Buffer.alloc(8000);
+    const { bytesRead } = await f.read(buf, 0, buf.length, 0);
+    return isBinary(buf.subarray(0, bytesRead));
+  } finally {
+    await f.close();
+  }
+}
+
+/** `count` lines of a file from line `start` (0-based), without loading the file. Long lines come shortened. */
+async function linesFrom(path: string, start: number, count: number, signal: AbortSignal): Promise<string[]> {
+  const out: string[] = [];
+  let line = 0;
+  let current = '';
+  const add = (s: string) => {
+    if (line >= start && current.length <= MAX_LINE_CHARS) current += s;
+  };
+  for await (const chunk of createReadStream(path, { encoding: 'utf8', signal }) as AsyncIterable<string>) {
+    let from = 0;
+    for (let nl = chunk.indexOf('\n'); nl !== -1; nl = chunk.indexOf('\n', from)) {
+      add(chunk.slice(from, nl));
+      if (line >= start) out.push(current.replace(/\r$/, ''));
+      if (out.length >= count) return out;
+      current = '';
+      line++;
+      from = nl + 1;
+    }
+    add(chunk.slice(from));
+  }
+  if (line >= start) out.push(current);
+  return out;
+}
 
 export const writeTool = defineTool({
   name: 'write',
@@ -120,8 +195,8 @@ export const writeTool = defineTool({
     const path = ctx.sandbox.checkPath(input.path, 'write');
     const old = await readFile(path, 'utf8').catch(() => undefined);
     return unifiedDiff(
-      old ?? '',
-      input.content,
+      lf(old ?? ''),
+      lf(input.content),
       3,
       old === undefined ? `new file ${input.path}` : `--- ${input.path}`,
     ).text;
@@ -132,23 +207,50 @@ export const writeTool = defineTool({
       const current = await mtimeOf(path);
       const old = current === undefined ? undefined : await readFile(path, 'utf8');
       if (current !== undefined) assertFresh(path, current, ctx);
-      await atomicWrite(path, input.content);
+      const next = old === undefined ? input.content : likeBefore(old, input.content);
+      if (old !== undefined) assertKeepsSecrets(old, next);
+      await atomicWrite(path, next);
       ctx.readState.set(path, (await mtimeOf(path)) ?? Date.now());
       const d = unifiedDiff(
-        old ?? '',
-        input.content,
+        lf(old ?? ''),
+        lf(next),
         3,
         `${old === undefined ? 'Created' : 'Updated'} ${input.path}`,
       );
       return {
         content:
           `${old === undefined ? 'Created' : 'Overwrote'} ${input.path} (+${d.added} -${d.removed})` +
-          rewriteNote(old, input.content, d.added),
+          rewriteNote(old, input.content, d.added) +
+          (await syntaxNote(path, next, old)),
         display: d.text,
       };
     });
   },
 });
+
+const lf = (s: string) => s.replaceAll('\r\n', '\n');
+
+/** New contents for a file, with the line endings and byte-order mark it had: the model is shown neither. */
+function likeBefore(old: string, next: string): string {
+  let out = next;
+  const crlf = old.split('\r\n').length - 1;
+  if (crlf && crlf > (old.split('\n').length - 1) / 2) out = lf(out).replaceAll('\n', '\r\n');
+  return old.startsWith('\uFEFF') && !out.startsWith('\uFEFF') ? `\uFEFF${out}` : out;
+}
+
+/**
+ * Secrets reach the model as [REDACTED], so a file it writes back can hold that marker where the key was. Refuse,
+ * rather than lose the key.
+ */
+function assertKeepsSecrets(old: string, next: string): void {
+  const count = (s: string) => s.split(REDACTED).length - 1;
+  const had = count(old);
+  if (count(next) <= had || count(redact(old)) <= had) return;
+  throw new Error(
+    'This would overwrite a secret in the file with the text [REDACTED]. The real value is hidden from you: ' +
+      'leave that line as it is, and change only the lines around it with edit.',
+  );
+}
 
 /**
  * A whole file rewritten to change a small part of it: say so. Generating the file again takes as long as writing
@@ -181,42 +283,26 @@ export const editTool = defineTool({
   async preview(input, ctx) {
     const path = ctx.sandbox.checkPath(input.path, 'write');
     const old = await readFile(path, 'utf8');
-    const next = applyEdit(old, input.old_string, input.new_string, input.replace_all ?? false);
-    return unifiedDiff(old, next, 3, `--- ${input.path}`).text;
+    const next = editFile(old, input.old_string, input.new_string, input.replace_all ?? false);
+    return unifiedDiff(lf(old), lf(next), 3, `--- ${input.path}`).text;
   },
   async execute(input, ctx) {
     const path = ctx.sandbox.checkPath(input.path, 'write');
-    return fileLocks.run(path, async () => {
+    return fileLocks.run(path, async (): Promise<ToolResult> => {
       const current = await mtimeOf(path);
-      if (current === undefined) throw new Error(`${input.path} does not exist. Use write to create it.`);
+      if (current === undefined)
+        return missingPath('edit', input.path, `${input.path} does not exist. Use write to create it.`, ctx);
       assertFresh(path, current, ctx);
       const raw = await readFile(path, 'utf8');
-      const crlf = raw.includes('\r\n');
-      const text = crlf ? raw.replaceAll('\r\n', '\n') : raw;
-      const next = applyEdit(
-        text,
-        input.old_string.replaceAll('\r\n', '\n'),
-        input.new_string.replaceAll('\r\n', '\n'),
-        input.replace_all ?? false,
-      );
-      await atomicWrite(path, crlf ? next.replaceAll('\n', '\r\n') : next);
+      const next = editFile(raw, input.old_string, input.new_string, input.replace_all ?? false);
+      assertKeepsSecrets(raw, next);
+      await atomicWrite(path, next);
       ctx.readState.set(path, (await mtimeOf(path)) ?? Date.now());
-      const d = unifiedDiff(text, next, 3, `Edited ${input.path}`);
-      return { content: `Edited ${input.path} (+${d.added} -${d.removed})`, display: d.text };
+      const d = unifiedDiff(lf(raw), lf(next), 3, `Edited ${input.path}`);
+      return {
+        content: `Edited ${input.path} (+${d.added} -${d.removed})${await syntaxNote(path, next, raw)}`,
+        display: d.text,
+      };
     });
   },
 });
-
-export function applyEdit(text: string, oldStr: string, newStr: string, all: boolean): string {
-  if (oldStr === newStr) throw new Error('old_string and new_string are identical.');
-  const first = text.indexOf(oldStr);
-  if (first === -1)
-    throw new Error('old_string was not found. It must match exactly, including whitespace and indentation.');
-  if (all) return text.split(oldStr).join(newStr);
-  if (text.indexOf(oldStr, first + oldStr.length) !== -1) {
-    throw new Error(
-      'old_string matches more than once. Add surrounding context to make it unique, or set replace_all.',
-    );
-  }
-  return text.slice(0, first) + newStr + text.slice(first + oldStr.length);
-}

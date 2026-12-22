@@ -6,7 +6,8 @@ import type { Rule } from '../src/config/schema.js';
 import { PolicyEngine } from '../src/policy/engine.js';
 import { GuardSandbox } from '../src/sandbox/guard.js';
 import { SandboxError } from '../src/sandbox/types.js';
-import { bashTool, escalationReason, hardDenyReason, isReadOnlyCommand } from '../src/tools/bash.js';
+import { isReadOnlyCommand } from '../src/policy/read-only.js';
+import { bashTool, escalationReason, hardDenyReason } from '../src/tools/bash.js';
 import { readTool, writeTool } from '../src/tools/fs-tools.js';
 import { isPrivateAddress } from '../src/tools/web.js';
 import { redact, scrubEnv } from '../src/util/redact.js';
@@ -256,6 +257,91 @@ describe('policy engine', () => {
     expect(isReadOnlyCommand('ls; rm x')).toBe(false);
     expect(isReadOnlyCommand('ls &')).toBe(false);
   });
+
+  it('asks about options that make a reading command write a file or start a program', () => {
+    const asks = [
+      'rg --pre ./x.sh foo',
+      'rg "--pre=./x.sh" foo',
+      "rg '--p're ./x.sh foo",
+      'rg \\--pre ./x.sh foo',
+      'rg $X foo',
+      'rg foo *',
+      'rg --hostname-bin=./x.sh foo',
+      'sort -o out a',
+      'sort -no out a',
+      'sort --outp=out a',
+      'sort --compress-program=./x.sh a',
+      'uniq a b',
+      'tree -o out',
+      'tree -aR -L 1',
+      'file -C -m x',
+      'date -s 2020-01-01',
+      'date 010100002020',
+      'find . -fls out',
+      'find . -ok rm {} ;',
+      'git remote add x url',
+      'git branch new',
+      'git branch -v new',
+      'git branch -f main HEAD~3',
+      'git diff --output=x',
+      'git diff --outp x',
+      'git -c core.pager=./x.sh log',
+      'cat a > b',
+      'cat a 2> b',
+      'echo $(rm x)',
+      'echo "$(rm x)"',
+      'echo "${x:=1}"',
+      'echo `rm x`',
+      '(rm x)',
+      '{ rm x; }',
+      'ls | tee out',
+      'ls |& tee out',
+      'ls 2>/dev/nullx',
+      "echo 'a",
+      'X=1 ls',
+      '$X',
+      'constructor',
+      'ls && ',
+      '',
+    ];
+    for (const c of asks) expect(isReadOnlyCommand(c, 'bash'), c).toBe(false);
+  });
+
+  it('runs what only reads, quotes and quiet redirections included', () => {
+    const runs = [
+      'grep -n "a|b" src/x.ts',
+      "grep -rn 'a && b; c > d' src | head -5",
+      'ls -la src 2>/dev/null',
+      'cat a.txt 2>&1 | wc -l',
+      'cd src && ls',
+      'git --no-pager log --oneline -5',
+      'git status --short; git branch -a',
+      'git branch --contains HEAD',
+      'git remote -v',
+      'find . -name "*.ts" -not -path "./node_modules/*"',
+      'rg -n "foo$" src',
+      'sort -k2,2 -n a.txt | uniq -c',
+      'date +%s',
+      'echo $HOME',
+      'cat src/*.ts | head',
+    ];
+    for (const c of runs) expect(isReadOnlyCommand(c, 'bash'), c).toBe(true);
+  });
+
+  it('reads PowerShell by its own rules', () => {
+    for (const c of [
+      'ls (rm x)',
+      'ls | where { rm x }',
+      'echo "a\u201c; rm x; echo \u201db"',
+      'ls 2>/dev/null',
+    ])
+      expect(isReadOnlyCommand(c, 'powershell'), c).toBe(false);
+    expect(isReadOnlyCommand('rg \\--pre ./x.sh a', 'pwsh')).toBe(false);
+    expect(isReadOnlyCommand('rg --p\\re ./x.sh a', 'pwsh')).toBe(false);
+    expect(isReadOnlyCommand('cat src\\a.ts | sort', 'pwsh')).toBe(true);
+    // A backslash hides nothing there: this quote ends, and rm would run.
+    expect(isReadOnlyCommand('echo "a\\"; rm x; echo "b"', 'pwsh')).toBe(false);
+  });
 });
 
 describe('config trust model', () => {
@@ -353,6 +439,26 @@ describe('redaction and network guards', () => {
       '::ffff:10.0.0.1',
     ])
       expect(isPrivateAddress(ip)).toBe(true);
+    // The same addresses written as IPv6.
+    for (const ip of [
+      '::ffff:127.0.0.1',
+      '::ffff:7f00:1',
+      '::ffff:a9fe:a9fe',
+      '::127.0.0.1',
+      '64:ff9b::7f00:1',
+      '64:ff9b:1::1',
+      '2002:7f00:1::',
+      'fe80::1%eth0',
+      'febf::1',
+      'fec0::1',
+      'FD00::1',
+      'ff02::1',
+      '::',
+      'nonsense',
+    ])
+      expect(isPrivateAddress(ip), ip).toBe(true);
+    for (const ip of ['::ffff:8.8.8.8', '64:ff9b::808:808', '2002:808:808::1', '2001:4860:4860::8888'])
+      expect(isPrivateAddress(ip), ip).toBe(false);
     for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700::1111']) expect(isPrivateAddress(ip)).toBe(false);
   });
 

@@ -79,10 +79,13 @@ export function newGoal(
   };
 }
 
+/** How the message that starts work on a goal begins; the goal itself, in the user's words, follows. */
+export const kickoffText = '[Goal] Work on this until it is true:';
+
 /** The message that starts work on a goal that was just set. */
 export function kickoff(g: GoalState): string {
   return (
-    `[Goal] Work on this until it is true:\n${g.condition}\n\n` +
+    `${kickoffText}\n${g.condition}\n\n` +
     'After each of your turns a check decides whether it is met; if not, you will be told what is missing and ' +
     'asked to carry on. Show the evidence as you go (run the command, read the file), because the check ' +
     'only counts what it can see in the conversation.'

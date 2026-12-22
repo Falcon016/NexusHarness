@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ReasoningReplay } from '../llm/wire.js';
 import type { Config } from '../config/schema.js';
 import { assemble } from '../llm/assemble.js';
@@ -47,6 +48,7 @@ import {
 import type { Session } from './session.js';
 import type { HistorySource } from './history.js';
 import { draftInfo } from './draft.js';
+import { announcedStep, emptyReplyNote, MAX_EMPTY_NOTES, MAX_STEP_NOTES, stepNote } from './recover.js';
 import { MAX_TEXT_CALL_NOTES, textCallNote, textToolCalls } from './textcalls.js';
 import { withAttachedImages } from './attachments.js';
 import { TODO_CHECK } from './notes.js';
@@ -294,6 +296,15 @@ export function unreachable(e: unknown): boolean {
   );
 }
 
+/** llama.cpp answers 503 "Loading model" until its model is in memory. */
+const isLoading = (e: unknown): boolean =>
+  e instanceof ProviderError && e.status === 503 && /loading/i.test(e.message);
+const LOADING_WAIT_MS = 15 * 60_000;
+
+/** Wait, or stop waiting when the user interrupts (the caller then finds the signal aborted). */
+const pause = (ms: number, signal: AbortSignal): Promise<void> =>
+  delay(ms, undefined, { signal }).catch(() => undefined);
+
 /** Said once when a model turns out to take no images. */
 export function noVisionNotice(model: string, serverMessage: string): string {
   return (
@@ -354,6 +365,9 @@ export class Agent {
   private todoReminded = false;
   /** Replies this run that wrote a tool call as text and were told so (see textcalls.ts). */
   private textCallNotes = 0;
+  /** Times this run that an empty reply, or one that only announced a step, was sent back (recover.ts). */
+  private emptyNotes = 0;
+  private stepNotes = 0;
   /** Tool calls seen lately, to notice the model going round in a loop. */
   private actions = new ActionWatch();
   /** Replies in a row stopped for repeating themselves: how firmly the next request discourages it. */
@@ -1073,6 +1087,8 @@ export class Agent {
     this.changedThisRun = false;
     this.todoReminded = false;
     this.textCallNotes = 0;
+    this.emptyNotes = 0;
+    this.stepNotes = 0;
     this.loopedThisRun = false;
     this.roundsThisRun = 0;
     this.request = (
@@ -1140,6 +1156,8 @@ export class Agent {
     let outputFixes = 0;
     let effortFixes = 0;
     let failovers = 0;
+    let drops = 0;
+    let loadingSince = 0;
     for (let iter = 0; iter < max; iter++) {
       if (signal.aborted) return 'aborted';
       if (this.wantStronger) await this.escalate();
@@ -1160,8 +1178,12 @@ export class Agent {
       }
 
       let result;
+      // Used up by the request; put back if it has to be sent again.
+      const once = { next: this.nextRequest, wrapping: this.wrapping };
       try {
         result = await this.callModel(signal);
+        drops = 0;
+        loadingSince = 0;
       } catch (e) {
         if (signal.aborted) return 'aborted';
         if (e instanceof WritingLoop && this.o.config.loopDetection) {
@@ -1204,6 +1226,36 @@ export class Agent {
             iter--;
             continue;
           }
+        }
+        if (isLoading(e)) {
+          // Restarted, or swapped in by a router: a large model takes minutes to load from disk.
+          const now = Date.now();
+          if (!loadingSince) {
+            loadingSince = now;
+            this.emit({ type: 'status', text: 'The server is still loading the model: waiting for it…' });
+          }
+          if (now - loadingSince < LOADING_WAIT_MS) {
+            await pause(this.o.retryDelaysMs?.[0] ?? 5000, signal);
+            Object.assign(this, { nextRequest: once.next, wrapping: once.wrapping });
+            iter--;
+            continue;
+          }
+        }
+        // Before anything was done, a server that cannot be reached is a wrong address or one that is not
+        // running: say so at once. In the middle of the work, give it a chance to come back.
+        const delays = this.o.retryDelaysMs ?? [1000, 4000, 10_000];
+        const midway =
+          drops > 0 || iter > 0 || this.workedThisRun || !/^(Network error|HTTP )/.test(friendly(e));
+        if (unreachable(e) && midway && drops < delays.length) {
+          this.emit({ type: 'assistant', message: { role: 'assistant', content: [] }, cut: true });
+          this.emit({
+            type: 'status',
+            text: `The connection to the model was lost (${friendly(e)}). Trying again (${drops + 1} of ${delays.length})…`,
+          });
+          await pause(delays[drops++]!, signal);
+          Object.assign(this, { nextRequest: once.next, wrapping: once.wrapping });
+          iter--;
+          continue;
         }
         const sent = this.lastEffort;
         const lower =
@@ -1290,12 +1342,38 @@ export class Agent {
           });
           continue;
         }
+        const said = message.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+        const ended = stopReason === 'end_turn' || stopReason === 'other';
+        // After the task list check there may be nothing left to say: it asks not to repeat the answer.
+        if (ended && !said.trim() && !this.todoReminded && this.emptyNotes < MAX_EMPTY_NOTES) {
+          this.emptyNotes++;
+          this.o.session.append(
+            { role: 'user', content: [{ type: 'text', text: emptyReplyNote() }] },
+            this.id,
+          );
+          this.emit({ type: 'status', text: 'The model sent an empty reply: asking it to carry on' });
+          continue;
+        }
         const reminder = stopReason === 'end_turn' ? this.todoReminder() : undefined;
         if (reminder) {
           // The list still shows open items after the work is done: one nudge to bring it up to date.
           this.todoReminded = true;
           this.o.session.append({ role: 'user', content: [{ type: 'text', text: reminder }] }, this.id);
           this.emit({ type: 'status', text: 'Asking the model to bring its task list up to date' });
+          continue;
+        }
+        // In plan mode the reply is the plan, and what it announces waits for the user.
+        const step =
+          stopReason === 'end_turn' &&
+          this.stepNotes < MAX_STEP_NOTES &&
+          this.o.tools.size > 0 &&
+          this.o.policy.mode !== 'plan'
+            ? announcedStep(said)
+            : undefined;
+        if (step) {
+          this.stepNotes++;
+          this.o.session.append({ role: 'user', content: [{ type: 'text', text: stepNote(step) }] }, this.id);
+          this.emit({ type: 'status', text: 'The model announced a step and stopped: asking it to do it' });
           continue;
         }
         // Compact right after a long answer so the pause happens now, not in the middle of the next request.
@@ -1818,7 +1896,7 @@ export class Agent {
 
   // ---- tool execution ---------------------------------------------------------------------------
 
-  private toolContext(signal: AbortSignal, id: string): ToolContext {
+  private toolContext(signal: AbortSignal, id: string, outputLimit = this.toolOutputCap()): ToolContext {
     const s = this.o.services ?? {};
     return {
       cwd: this.o.cwd,
@@ -1827,6 +1905,7 @@ export class Agent {
       config: this.o.config,
       agentId: this.id,
       readState: this.readState,
+      outputLimit,
       progress: (text) => this.emit({ type: 'tool_progress', id, text }),
       ...(s.ask ? { ask: s.ask } : {}),
       setTodos: (todos) => {
@@ -1852,8 +1931,15 @@ export class Agent {
       tool?: AnyTool;
       input?: Record<string, unknown>;
       early?: ToolResult;
+      /** To add to the result: a parameter that was left out of the call. */
+      note?: string;
     }
     const prepared: Prepared[] = [];
+    // Many parallel calls must not add up to more than a slice of the window either: the reads among them page to
+    // a share of it, so nothing has to be cut out of their middle afterwards.
+    const batchCap = this.toolOutputCap() * 3;
+    const reads = calls.filter((c) => this.o.tools.get(c.name)?.parallel).length;
+    const limit = Math.min(this.toolOutputCap(), Math.max(1500, Math.floor(batchCap / Math.max(1, reads))));
 
     // Pass 1: validate, apply hooks, decide, and gather approvals one at a time.
     for (const call of calls) {
@@ -1865,7 +1951,11 @@ export class Agent {
       }
       if (bad.has(call.id)) {
         p.early = {
-          content: `Tool call arguments were not valid JSON (possibly truncated by the output limit): ${truncateMiddle(bad.get(call.id)!, 300)}`,
+          content: `Tool call arguments were not valid JSON (possibly truncated by the output limit): ${truncateMiddle(bad.get(call.id)!, 300)}${
+            call.name === 'write'
+              ? '\nIf the file is too long for one reply, write its first part now and add the rest with edit, a part at a time.'
+              : ''
+          }`,
           isError: true,
         };
         continue;
@@ -1876,6 +1966,7 @@ export class Agent {
         continue;
       }
       let input = parsed.input as Record<string, unknown>;
+      if (parsed.note) p.note = parsed.note;
       const tool = this.o.tools.get(call.name)!;
       const hook = await this.o.hooks?.beforeTool?.({ agentId: this.id, name: call.name, input });
       if (hook?.block) {
@@ -1973,7 +2064,8 @@ export class Agent {
         this.emit({ type: 'tool_end', id: p.call.id, name: p.call.name, result: r });
         return;
       }
-      let result = await this.o.tools.run(p.call.name, p.input, this.toolContext(signal, p.call.id));
+      let result = await this.o.tools.run(p.call.name, p.input, this.toolContext(signal, p.call.id, limit));
+      if (p.note) result = { ...result, content: `${result.content}\n${p.note}` };
       if (this.goal?.status === 'active' && p.tool?.risk === 'edit' && !result.isError) {
         const path = p.tool.primaryArg?.(p.input as never);
         if (path) this.goalWritten.add(path);
@@ -2045,8 +2137,6 @@ export class Agent {
         });
     }
 
-    // Many parallel calls must not add up to more than a slice of the window either.
-    const batchCap = this.toolOutputCap() * 3;
     const contents = calls.map((c) => (results.get(c.id) ?? { content: 'No result.' }).content);
     const total = contents.reduce((n, c) => n + c.length, 0);
     const share = total > batchCap ? batchCap / total : 1;

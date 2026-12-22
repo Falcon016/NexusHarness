@@ -10,12 +10,15 @@ src/
     goal.ts          /goal: the check after each turn, gates, continuation messages
   verify/            a goal's final check: the diff since the goal was set (evidence.ts), the check in its own
                      session and the handoff to a fresh one (check.ts)
-    compaction.ts    transactional chunked summarisation at a safe cut; context.ts: sizing, sanitising, limits
+    recover.ts       notes for a reply that stops too early (empty, or a step announced and not done)
+    compaction.ts    transactional chunked summarisation at a safe cut; carry.ts: what it keeps word for word; context.ts: sizing, sanitising, limits
     broker.ts        serialises approval/question prompts from many agents into one UI
     prompt.ts        system prompt (+ AGENTS.md, skills, swarm role)
   llm/               provider-neutral types, Anthropic + OpenAI-compatible streaming adapters, retry, registry
   tools/             read, write, edit, glob, grep, ls, bash, web_fetch, todo, ask_user, skill, sessions
-  policy/engine.ts   approval decisions (modes + rules + blocklist + grants)
+                     edit-match.ts: exact edits and why one did not match; syntax.ts: does it still parse;
+                     output.ts: long command output
+  policy/engine.ts   approval decisions (modes + rules + blocklist + grants); read-only.ts: commands that only look
   sandbox/           guard (path confinement), container (docker/podman), shell detection
   browser/           Playwright service (policy, control hand-off) + the browser_* tools; visual.ts: timed
                      input, screen recording, frame grids, page errors; playtest.ts: *.playtest.json runner
