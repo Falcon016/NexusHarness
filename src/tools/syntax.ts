@@ -129,7 +129,7 @@ const count = (s: string) => s.split('\n').length - 1;
 export function inlineScripts(html: string): { units: Unit[]; json: { code: string; offset: number }[] } {
   const units: Unit[] = [];
   const json: { code: string; offset: number }[] = [];
-  for (const m of html.matchAll(/<!--[\s\S]*?-->|<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+  for (const m of html.matchAll(/<!--[\s\S]*?-->|<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)) {
     if (m[1] === undefined) continue; // a comment
     const attrs = m[1];
     const code = m[2]!;

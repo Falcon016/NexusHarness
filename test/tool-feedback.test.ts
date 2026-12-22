@@ -243,6 +243,10 @@ describe('syntax check after a change', () => {
     const page =
       '<!doctype html>\n<script src="x.js"></script>\n<script>\nlet a = 1;\nlet b = {;\n</script>\n';
     expect(await at('a.html', page)).toBe(5);
+    // Browsers accept anything after the name of a closing tag.
+    expect(await at('b.html', '<script>\nlet a = 1;\n</script\n foo>\n<script>\nlet = ;;(\n</script >')).toBe(
+      6,
+    );
   });
 
   it('is silent about code that is fine or not its business', async () => {
