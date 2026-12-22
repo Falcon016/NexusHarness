@@ -343,7 +343,7 @@ describe('bash', () => {
     const node = JSON.stringify(process.execPath);
     const r = await bashTool.execute(
       {
-        command: `${node} -e "console.log('FIRST ERROR'); for (let i = 0; i < 20000; i++) console.log('noise', i); console.log('THE END')"`,
+        command: `${node} -e "console.log('FIRST ERROR'); for (let i = 0; i < 20000; i++) console.log('noise', i, 'x'.repeat(100)); console.log('THE END')"`,
       },
       ctx,
     );
@@ -352,8 +352,35 @@ describe('bash', () => {
     expect(r.content).toMatch(/THE END$/);
     const path = /the full output is in (.*?) \(grep/.exec(r.content)![1]!;
     expect(existsSync(path)).toBe(true);
-    expect(await run('grep', { pattern: 'noise 9999$', path })).toContain('noise 9999');
+    // Over 2 MB, beyond the old capture limit; every middle line is retained.
+    expect(readFileSync(path, 'utf8')).toBe(
+      'FIRST ERROR\n' +
+        Array.from({ length: 20000 }, (_, i) => `noise ${i} ${'x'.repeat(100)}\n`).join('') +
+        'THE END\n',
+    );
+    expect(await run('grep', { pattern: 'noise 9999 ', path })).toContain('noise 9999');
     if (!win) expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it('explicitly labels the saved file as incomplete if the bounded capture discards output', async () => {
+    const node = JSON.stringify(process.execPath);
+    const r = await bashTool.execute(
+      {
+        command: `${node} -e "console.log('FIRST ERROR'); for (let i = 0; i < 12000; i++) console.log('noise', i, 'x'.repeat(1000)); console.log('THE END')"`,
+      },
+      ctx,
+    );
+    expect(r.content.length).toBeLessThan(9000);
+    expect(r.content).toMatch(/^FIRST ERROR/);
+    expect(r.content).toMatch(/THE END$/);
+    expect(r.content).toContain('capture limit exceeded');
+    expect(r.content).not.toContain('the full output is in');
+    const path = /only the retained output is in (.*?) \(grep/.exec(r.content)![1]!;
+    const saved = readFileSync(path, 'utf8');
+    expect(saved).toContain('characters dropped');
+    expect(saved).toContain('FIRST ERROR');
+    expect(saved).toContain('THE END');
+    expect(saved).not.toContain('noise 1000 ');
   });
 
   it('decodes characters that arrive in two pieces', async () => {
@@ -368,6 +395,7 @@ describe('bash', () => {
     const b = new HeadTail(5, 10);
     b.add('0123456789');
     b.add('abcdefghijklmnop');
+    expect(b.truncated).toBe(true);
     expect(b.text()).toBe('01234\n[… 11 characters dropped …]\nghijklmnop');
     expect(b.end(3)).toBe('nop');
     const s = shorten(lines(1000), 2000);

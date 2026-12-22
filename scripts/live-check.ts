@@ -156,9 +156,9 @@ await check('auto-compaction', async () => {
   const ended = events.find((e) => e.type === 'compaction' && e.phase === 'end');
   const compacted = session.path().some((e) => e.type === 'compaction');
   const kept = session.messageEntries().length >= before; // history only grows; nothing deleted
-  const remembered = /TURQUOISE-17/i.test(lastText());
+  const remembered = /^TURQUOISE-17$/i.test(lastText());
   const detail = `${started ? `compacted ${ended && ended.type === 'compaction' && ended.phase === 'end' ? `${ended.beforePct}% → ${ended.afterPct}%` : ''}` : 'compaction did NOT trigger'}; history kept on disk: ${kept ? 'yes' : 'NO'}; remembered the codename: ${remembered ? 'yes' : `no ("${lastText().slice(0, 50)}")`}${errors().length ? `; ${errors()[0]}` : ''}`;
-  return { ok: started && compacted && kept && !events.some((e) => e.type === 'paused'), detail };
+  return { ok: started && !!ended && compacted && kept && remembered && errors().length === 0, detail };
 });
 
 await rt.dispose();
@@ -167,9 +167,4 @@ rmSync(dir, { recursive: true, force: true });
 console.log('\nSummary');
 for (const r of results)
   console.log(`  ${r.ok ? '✓' : '✗'} ${r.name.padEnd(16)} ${String(r.seconds).padStart(6)}s`);
-const memory = results.at(-1)?.detail.includes('remembered the codename: yes');
-if (results.every((r) => r.ok) && !memory)
-  console.log(
-    "\nNote: compaction worked, but this model's summary did not keep the early fact. Try a stronger model for summarising (smallModel).",
-  );
 process.exit(results.every((r) => r.ok) ? 0 : 1);

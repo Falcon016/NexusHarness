@@ -24,8 +24,10 @@ A changed file keeps its permissions, its line endings and its byte-order mark.
 
 ## Commands and searches
 
-- Long output keeps its start, where the first error usually is, and its end. All of it is in a file named in the result,
-  for `grep` and `read`. Colour codes and the steps of progress bars are left out.
+- Long output keeps its start, where the first error usually is, and its end. The retained, redacted output is in a
+  file named in the result, for `grep` and `read`. Ordinary multi-megabyte logs are saved in full, but a bounded
+  capture keeps only the start and end of exceptionally large logs and explicitly reports the loss. Redirect output
+  to a file when a complete log of unbounded size is needed. Colour codes and the steps of progress bars are left out.
 - A server started with `&` no longer holds the call until the timeout. The call returns shortly after the shell is done
   and says that something is still running. It is stopped when NexusHarness exits, if its output still goes to the
   harness; one that writes to a file keeps running.

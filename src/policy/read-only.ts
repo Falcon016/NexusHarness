@@ -10,7 +10,7 @@ import { detectShell, type ShellInfo } from '../sandbox/shell.js';
 
 interface Word {
   text: string;
-  /** Holds an unquoted variable, or starts with an unquoted wildcard: it can turn into options when it runs. */
+  /** Holds a variable expansion, or starts with an unquoted wildcard: it can turn into options when it runs. */
   expands: boolean;
 }
 
@@ -43,7 +43,13 @@ function split(command: string, shell: ShellInfo['name']): Word[][] | undefined 
       for (i++; command[i] !== '"'; i++) {
         const d = command[i];
         if (d === undefined) return undefined;
-        if (d === '$' && /[({[]/.test(command[i + 1] ?? '')) return undefined;
+        if (d === '$') {
+          const after = command[i + 1] ?? '';
+          if (/[({[]/.test(after)) return undefined;
+          // Double quotes preserve word boundaries, not the value: an expansion can still supply an option.
+          // A trailing dollar in a quoted regular expression is literal; escaped dollars skip this branch.
+          if (after && after !== '"') word!.expands = true;
+        }
         if (d === '\\' && !ps && /["\\$]/.test(command[i + 1] ?? '')) i++;
         word!.text += command[i]!;
       }

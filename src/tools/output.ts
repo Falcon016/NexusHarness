@@ -1,10 +1,11 @@
-/** What a command printed, made ready for the model: readable, within its limit, and never lost. */
+/** What a command printed, made ready for the model: readable and within its limit. */
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const HEAD = 200_000;
-const TAIL = 800_000;
+// Retain ordinary multi-megabyte build logs without writing unredacted output to disk. The buffer is still bounded.
+const TAIL = 8_000_000;
 
 /** Output as it arrives: the start and the end are kept, and the middle goes once there is too much of it. */
 export class HeadTail {
@@ -36,6 +37,10 @@ export class HeadTail {
     return (this.tail.length >= chars ? this.tail : this.head + this.tail).slice(-chars);
   }
 
+  get truncated(): boolean {
+    return this.dropped > 0;
+  }
+
   text(): string {
     return this.dropped
       ? `${this.head}\n[… ${this.dropped} characters dropped …]\n${this.tail}`
@@ -64,9 +69,13 @@ let counter = 0;
 
 /**
  * Output that is too long for one result: its start (where the first error is) and its end (the summary), with the
- * whole of it in a file for `grep` and `read`.
+ * retained, cleaned and redacted output in a file for `grep` and `read`.
  */
-export function saveOutput(text: string, limit: number, dir = OUTPUT_DIR): string {
+export function saveOutput(
+  text: string,
+  limit: number,
+  { dir = OUTPUT_DIR, captureTruncated = false }: { dir?: string; captureTruncated?: boolean } = {},
+): string {
   let path: string | undefined;
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -77,13 +86,21 @@ export function saveOutput(text: string, limit: number, dir = OUTPUT_DIR): strin
   } catch {
     path = undefined; // a full or read-only disk: the shortened output still goes to the model
   }
-  return shorten(text, limit, path);
+  return shorten(text, limit, path, captureTruncated);
 }
 
 /** The first third and the last two thirds of what fits, cut between lines. */
-export function shorten(text: string, limit: number, path?: string): string {
-  if (text.length <= limit) return text;
-  const room = Math.max(200, limit - 200 - (path?.length ?? 0));
+export function shorten(text: string, limit: number, path?: string, captureTruncated = false): string {
+  const missing = captureTruncated
+    ? '; capture limit exceeded; redirect command output to a file for a complete log'
+    : '';
+  if (text.length <= limit && !captureTruncated) return text;
+  const saved = path
+    ? `; ${captureTruncated ? 'only the retained output' : 'the full output'} is in ${path} (grep or read it)`
+    : '';
+  const note = `[… ${saved ? saved.slice(2) + '; ' : ''}${missing.slice(2)} …]`;
+  if (captureTruncated && text.length + note.length + 1 <= limit) return `${text}\n${note}`;
+  const room = Math.max(200, limit - 80 - saved.length - missing.length);
   let head = text.slice(0, Math.floor(room / 3));
   let tail = text.slice(-Math.floor((room * 2) / 3));
   // Whole lines, unless that would lose most of the piece (output that is one long line).
@@ -94,7 +111,7 @@ export function shorten(text: string, limit: number, path?: string): string {
   const middle = text.slice(head.length, text.length - tail.length);
   const lines = middle.split('\n').length - 1;
   const what = lines > 1 ? `${lines} lines` : `${middle.length} characters`;
-  return `${head}\n[… ${what} left out here${path ? `; the full output is in ${path} (grep or read it)` : ''} …]\n${tail}`;
+  return `${head}\n[… ${what} left out here${saved}${missing} …]\n${tail}`;
 }
 
 function prune(dir: string): void {

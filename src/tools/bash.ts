@@ -34,7 +34,7 @@ function leaveRunning(child: ChildProcess): void {
 
 export const bashTool = defineTool({
   name: 'bash',
-  description: `Run a shell command in the workspace and return its combined output and exit code. Each call is a fresh shell (no state carries over), so use absolute paths or chain with &&. Shell on this machine: ${detectShell().name}. Commands that wait for input will hang until the timeout; pass non-interactive flags. Start a server or watcher in the background, with its output in a file (\`npm run dev > dev.log 2>&1 &\`). Long output is shortened in the middle and saved in full to a file named in the result.`,
+  description: `Run a shell command in the workspace and return its combined output and exit code. Each call is a fresh shell (no state carries over), so use absolute paths or chain with &&. Shell on this machine: ${detectShell().name}. Commands that wait for input will hang until the timeout; pass non-interactive flags. Start a server or watcher in the background, with its output in a file (\`npm run dev > dev.log 2>&1 &\`). Long output is shortened in the middle and retained, redacted output is saved to a file named in the result. If the capture limit is exceeded, the result says so; redirect output to a file for a complete log.`,
   risk: 'exec',
   schema: z.object({
     command: z.string().min(1).describe('The command to run'),
@@ -100,7 +100,10 @@ export const bashTool = defineTool({
           return resolve({ content: `Failed to start command: ${how.err.message}`, isError: true });
         const full = redact(cleanOutput(buf.text()));
         const limit = Math.min(OUTPUT_LIMIT, Math.max(1000, (ctx.outputLimit ?? OUTPUT_LIMIT) - 400));
-        const out = full.length > limit ? saveOutput(full, limit) : full;
+        const out =
+          full.length > limit || buf.truncated
+            ? saveOutput(full, limit, { captureTruncated: buf.truncated })
+            : full;
         if (aborted) return resolve({ content: `${out}\n[interrupted by user]`.trim(), isError: true });
         if (timedOut)
           return resolve({

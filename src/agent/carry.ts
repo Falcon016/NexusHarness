@@ -7,13 +7,27 @@
 import type { Message } from '../llm/types.js';
 import { truncateMiddle } from '../util/text.js';
 import { kickoffText } from './goal.js';
+import { isHarnessNote, SUMMARY_NOTE } from './notes.js';
 
-/** The user's words in a message; '' for tool results and the harness's own notes, which start with a "[". */
+/** Generated goal messages after kickoff are not fresh user instructions. */
+const isGoalReminder = (text: string): boolean =>
+  text.startsWith('[Goal] Not met yet') ||
+  text.startsWith('[Goal] Resumed by the user.') ||
+  text.startsWith('[Goal] You are picking up a task that an earlier session started.');
+
+/** The user's words in a message; '' for tool results and the harness's own notes. */
 function userWords(m: Message): string {
   if (m.role !== 'user') return '';
   return m.content
-    .map((b) => (b.type === 'text' ? b.text.trim() : ''))
-    .filter((t) => t && (!t.startsWith('[') || t.startsWith(kickoffText)))
+    .map((b) => (b.type === 'text' ? b.text : ''))
+    .filter((text) => {
+      const t = text.trimStart();
+      return (
+        t &&
+        (t.startsWith(kickoffText) ||
+          (!isHarnessNote(t) && !t.startsWith(SUMMARY_NOTE) && !isGoalReminder(t)))
+      );
+    })
     .join('\n');
 }
 

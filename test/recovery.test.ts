@@ -205,6 +205,29 @@ describe('what a compaction carries over', () => {
     expect(text).not.toContain('src/c.js');
   });
 
+  it('retains bracketed user instructions and goal kickoff but excludes generated notes', () => {
+    const text = carriedOver(
+      [
+        user('[Constraint] Do not edit vendor/.'),
+        user('[ ] Add tests'),
+        user('[Goal] This is my own label.'),
+        user('[Task list check] a harness note'),
+        user('[The user attached image.png:]'),
+        user('[Summary of the earlier conversation. Background only.]'),
+        user('[Goal] Work on this until it is true:\nEvery check is green.'),
+        user('[Goal] Not met yet (turn 2): some generated explanation'),
+        user('[Goal] Resumed by the user. Keep working toward: Every check is green.'),
+      ],
+      4000,
+    );
+    expect(text).toContain('- [Constraint] Do not edit vendor/.\n- [ ] Add tests');
+    expect(text).toContain('- [Goal] This is my own label.');
+    expect(text).toContain('[Goal] Work on this until it is true:\nEvery check is green.');
+    expect(text).not.toMatch(
+      /harness note|image\.png|Background only|generated explanation|Resumed by the user/,
+    );
+  });
+
   it('keeps the first message and the latest ones when there is no room for all', () => {
     const text = carriedOver(
       [user('FIRST'), ...Array.from({ length: 200 }, (_, i) => user(`message ${i}`)), user('LAST')],
@@ -216,7 +239,7 @@ describe('what a compaction carries over', () => {
 
   it('survives one compaction after another', async () => {
     const session = Session.create(ws.dir);
-    session.append(user('The ball must be exactly #ff3366.'));
+    session.append(user('[Constraint] The ball must be exactly #ff3366.'));
     const pad = () => {
       for (let i = 0; i < 6; i++) {
         session.append({
@@ -233,7 +256,9 @@ describe('what a compaction carries over', () => {
       await agent.run(word);
     }
     expect(p.summaries.length).toBeGreaterThanOrEqual(2);
-    expect(JSON.stringify(p.calls.at(-1)!.messages[0])).toContain('exactly #ff3366');
+    expect(JSON.stringify(p.calls.at(-1)!.messages[0])).toContain(
+      '[Constraint] The ball must be exactly #ff3366.',
+    );
   });
 });
 

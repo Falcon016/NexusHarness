@@ -10,8 +10,9 @@ First release of the ground-up rewrite (replaces the earlier turtlebot harness).
   - `write` and `edit` report a syntax error the change left behind, with its line (JavaScript, TypeScript, JSON,
     scripts in HTML, Python).
   - `read` pages long files by whole lines and gives the next offset. Before, the middle was cut out unmarked.
-  - `bash` keeps the start and the end of long output, with all of it in a file, and returns when a server is started
-    in the background instead of waiting for the timeout.
+  - `bash` keeps the start and the end of long output, with retained, redacted output in a file. It explicitly reports
+    when the bounded capture loses output, and returns when a server is started in the background instead of waiting
+    for the timeout.
   - `grep` says how many files it searched, names files it skipped for size, and accepts `(?i)`.
   - A parameter a tool doesn't have is an error that lists the right ones, not silently dropped.
 - **Fewer turns that stop early.** An empty reply, or one that announces a step and ends, is sent back with a short

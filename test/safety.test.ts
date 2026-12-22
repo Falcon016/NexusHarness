@@ -127,6 +127,9 @@ describe('policy engine', () => {
     expect(e.decide(bash, { command: 'ls && rm -rf build' }).action).toBe('ask');
     expect(e.decide(bash, { command: 'cat a > b' }).action).toBe('ask');
     expect(e.decide(bash, { command: 'echo $(whoami)' }).action).toBe('ask');
+    // Arguments can become options at runtime even when shell quoting preserves one argument.
+    for (const command of ['find . "$ACTION"', 'sort "$OPTION" input', 'rg "$OPTION" text'])
+      expect(e.decide(bash, { command }).action).toBe('ask');
   });
 
   it('blocks catastrophic commands in every mode, including auto', () => {
@@ -265,6 +268,10 @@ describe('policy engine', () => {
       "rg '--p're ./x.sh foo",
       'rg \\--pre ./x.sh foo',
       'rg $X foo',
+      'rg "$X" foo',
+      'sort "$1" input',
+      'git "$SUBCOMMAND"',
+      '"$PROGRAM" status',
       'rg foo *',
       'rg --hostname-bin=./x.sh foo',
       'sort -o out a',
@@ -320,6 +327,8 @@ describe('policy engine', () => {
       'git remote -v',
       'find . -name "*.ts" -not -path "./node_modules/*"',
       'rg -n "foo$" src',
+      "rg '$X' src",
+      'rg "foo\\$X" src',
       'sort -k2,2 -n a.txt | uniq -c',
       'date +%s',
       'echo $HOME',
@@ -334,6 +343,8 @@ describe('policy engine', () => {
       'ls | where { rm x }',
       'echo "a\u201c; rm x; echo \u201db"',
       'ls 2>/dev/null',
+      'find . "$ACTION"',
+      'sort "$env:OPTION" input',
     ])
       expect(isReadOnlyCommand(c, 'powershell'), c).toBe(false);
     expect(isReadOnlyCommand('rg \\--pre ./x.sh a', 'pwsh')).toBe(false);
