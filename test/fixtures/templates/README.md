@@ -7,3 +7,5 @@ Chat templates used by the prompt-reuse tests (`test/prompt-reuse.test.ts`) and 
 - `Qwen-Qwen3-0.6B.jinja`: Qwen 3 (Apache-2.0). Shows reasoning in the current turn only when it is given.
 - `openai-gpt-oss-120b.jinja`: gpt-oss (Apache-2.0). Reads reasoning from a `thinking` field, which llama.cpp does
   not fill from `reasoning_content`, so it never shows the model its earlier reasoning there.
+- `muse-glimmer.jinja`: Muse Glimmer (Apache-2.0). Addresses each message to a recipient (`to=self`, `to=<tool>`,
+  `to=user`) and writes tool calls as `<atem:function_calls>`; used by `test/leaked-calls.test.ts`.

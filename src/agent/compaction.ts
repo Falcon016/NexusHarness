@@ -3,6 +3,7 @@ import type { Message, Provider } from '../llm/types.js';
 import { truncateMiddle } from '../util/text.js';
 import { carriedOver } from './carry.js';
 import { estimateMessages } from './context.js';
+import { withoutLeaks } from './leaked.js';
 import { isToolResultOnly, type Session } from './session.js';
 
 export { estimateMessages } from './context.js';
@@ -61,7 +62,8 @@ function pieces(messages: Message[]): string[] {
   const out: string[] = [];
   for (const m of messages) {
     for (const b of m.content) {
-      if (b.type === 'text') out.push(`${m.role.toUpperCase()}: ${b.text}`);
+      if (b.type === 'text')
+        out.push(`${m.role.toUpperCase()}: ${m.role === 'assistant' ? withoutLeaks(b.text) : b.text}`);
       else if (b.type === 'tool_use')
         out.push(`TOOL CALL ${b.name}: ${truncateMiddle(JSON.stringify(b.input), 600)}`);
       else if (b.type === 'tool_result') {

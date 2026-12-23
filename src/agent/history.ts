@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { ContentBlock, Message } from '../llm/types.js';
+import { withoutLeaks } from './leaked.js';
 import { isHarnessNote, SUMMARY_NOTE } from './notes.js';
 import { Session, type Entry } from './session.js';
 
@@ -222,7 +223,8 @@ export function transcript(from: string | Session): TranscriptEntry[] {
     } else {
       const parts: string[] = [];
       for (const b of m.content) {
-        if (b.type === 'text' && b.text.trim()) parts.push(b.text.trim());
+        // Broken calls in a saved conversation would teach the model reading it to write them.
+        if (b.type === 'text') parts.push(...[withoutLeaks(b.text).trim()].filter(Boolean));
         else if (b.type === 'tool_use') {
           names.set(b.id, b.name);
           parts.push(`→ ${b.name}: ${oneLine(toolArg(b.input), 300)}`);
