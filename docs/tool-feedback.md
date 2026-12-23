@@ -40,6 +40,21 @@ A call with a wrong or missing parameter lists the tool's parameters. A paramete
 well: `read` with `start_line` used to answer with the top of the file. File edits go ahead and mention it, since sending
 them again means writing the text again.
 
+## Calls that arrive as raw text
+
+Muse Glimmer writes tool calls in a format of its own, which the model server turns into structured calls. When the model
+leaves out a piece of it (small quantizations do), or the server doesn't know the format, the reply shows up as text
+like `<|start|>assistant to=ls <atem:parameter …>` and nothing runs.
+
+NexusHarness reads such a call itself when nothing about it is in doubt: the tool exists, every value is complete, and
+nothing else is mixed in. It then goes through the same input check and approval as any other call. Text that only
+quotes a file, a page or your message is never run. A call that can't be read gets a note asking for it again. Either
+way, the raw text is kept out of the conversation, because a model copies what it sees there and would get stuck again.
+Conversations saved before this are cleaned when they are sent.
+
+If you see the notice about raw text, look at the server too: update it (llama.cpp gained support for the format in 2026
+and has fixed it since), start it with the model's own chat template, and try a larger quantization.
+
 ## Turns that stop too early
 
 - **An empty reply** (the model reasoned and then ended) gets a note asking for the next call or the result.

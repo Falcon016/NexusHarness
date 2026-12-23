@@ -4,6 +4,7 @@ import type { Agent } from '../agent/agent.js';
 import type { BrowserEvent } from '../browser/service.js';
 import type { Message } from '../llm/types.js';
 import { GOAL_TAG, type GoalState } from '../agent/goal.js';
+import { withoutLeaks } from '../agent/leaked.js';
 import { isHarnessNote } from '../agent/notes.js';
 import type { Swarm } from '../swarm/swarm.js';
 import type { ToolResult } from '../tools/types.js';
@@ -225,7 +226,7 @@ export class UiStore {
    * Per agent, how far `settledLength` has scanned the reply being streamed, so each chunk only scans the new
    * text. Rescanning it all made a long code block (nothing in it is printed until it ends) quadratic.
    */
-  private settle = new Map<string, { pos: number; inFence: boolean; cut: number }>();
+  private settle = new Map<string, { pos: number; inFence: boolean; cut: number; held?: boolean }>();
   private liveSpeed = new Map<string, number>();
   private lastSpeed: number | undefined;
   /** How long drawing a frame takes, on average (ms): updates are spaced so drawing never takes over the CPU. */
@@ -555,7 +556,7 @@ export class UiStore {
         if (s?.printed) {
           // The start of this reply is printed already: print what is left of it (not the repeats of a reply
           // stopped for repeating itself).
-          if (!e.cut) this.pushPart(name, a.text, true);
+          if (!e.cut) this.pushPart(name, withoutLeaks(a.text), true);
         } else {
           // Commit the reasoning and the streamed text once the message is complete.
           const thought = e.message.content
@@ -728,7 +729,9 @@ export class UiStore {
     for (let nl = a.text.indexOf('\n', st.pos); nl !== -1; nl = a.text.indexOf('\n', st.pos)) {
       const line = a.text.slice(st.pos, nl);
       if (/^\s*```/.test(line)) st.inFence = !st.inFence;
-      if (!st.inFence && !/^\s*\|/.test(line)) st.cut = nl + 1;
+      // From raw tool-call markup on, wait for the whole reply: the markup is taken out then.
+      if (!st.inFence && withoutLeaks(line) !== line) st.held = true;
+      if (!st.held && !st.inFence && !/^\s*\|/.test(line)) st.cut = nl + 1;
       st.pos = nl + 1;
     }
     if (!st.cut) return;
@@ -777,7 +780,10 @@ export function replayInto(store: UiStore, messages: Message[]): void {
           // The goal's own messages are shown as the notices they were when they happened, in one line.
           if (b.text.startsWith(GOAL_TAG)) store.notice(oneLine(b.text).slice(0, 200), 'info');
           else if (!isHarnessNote(b.text)) store.user(b.text);
-        } else store.push({ kind: 'assistant', text: b.text, agent: 'main' });
+        } else {
+          const text = withoutLeaks(b.text);
+          if (text) store.push({ kind: 'assistant', text, agent: 'main' });
+        }
       } else if (b.type === 'tool_use') {
         calls.set(b.id, { name: b.name, description: JSON.stringify(b.input).slice(0, 80) });
       } else if (b.type === 'tool_result') {

@@ -10,6 +10,7 @@ src/
     goal.ts          /goal: the check after each turn, gates, continuation messages
   verify/            a goal's final check: the diff since the goal was set (evidence.ts), the check in its own
                      session and the handoff to a fresh one (check.ts)
+    leaked.ts        tool calls that arrive as raw text (Muse Glimmer): read, or kept out of the conversation
     recover.ts       notes for a reply that stops too early (empty, or a step announced and not done)
     compaction.ts    transactional chunked summarisation at a safe cut; carry.ts: what it keeps word for word; context.ts: sizing, sanitising, limits
     broker.ts        serialises approval/question prompts from many agents into one UI

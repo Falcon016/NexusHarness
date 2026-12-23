@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
+import { newId } from '../util/id.js';
 import type { ReasoningReplay } from '../llm/wire.js';
 import type { Config } from '../config/schema.js';
 import { assemble } from '../llm/assemble.js';
@@ -48,6 +49,7 @@ import {
 import type { Session } from './session.js';
 import type { HistorySource } from './history.js';
 import { draftInfo } from './draft.js';
+import { cleanMessage, cleanMessages, isQuoted, leakedReply } from './leaked.js';
 import { announcedStep, emptyReplyNote, MAX_EMPTY_NOTES, MAX_STEP_NOTES, stepNote } from './recover.js';
 import { MAX_TEXT_CALL_NOTES, textCallNote, textToolCalls } from './textcalls.js';
 import { withAttachedImages } from './attachments.js';
@@ -367,6 +369,8 @@ export class Agent {
   private textCallNotes = 0;
   /** Times this run that an empty reply, or one that only announced a step, was sent back (recover.ts). */
   private emptyNotes = 0;
+  /** The user has been told that this model's calls arrive as text (leaked.ts): said once. */
+  private leakTold = false;
   private stepNotes = 0;
   /** Tool calls seen lately, to notice the model going round in a loop. */
   private actions = new ActionWatch();
@@ -1313,7 +1317,8 @@ export class Agent {
         }
         throw e;
       }
-      const { message, stopReason, badToolCalls } = result;
+      const { badToolCalls } = result;
+      const { message, stopReason, leaked } = this.readLeaked(result.message, result.stopReason);
       if (message.content.length) this.o.session.append(message, this.id);
       this.emit({ type: 'assistant', message });
 
@@ -1325,7 +1330,8 @@ export class Agent {
         // say what went wrong so the work goes on instead of stopping until the user types "continue".
         const written =
           (stopReason === 'end_turn' || stopReason === 'other') && this.textCallNotes < MAX_TEXT_CALL_NOTES
-            ? textToolCalls(message.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n'))
+            ? (leaked ??
+              textToolCalls(message.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n')))
             : undefined;
         if (written) {
           this.textCallNotes++;
@@ -1513,9 +1519,48 @@ export class Agent {
 
   // ---- context accounting & compaction -------------------------------------------------------------
 
+  /**
+   * A reply whose tool calls came through as raw text (leaked.ts): with real calls in their place when they can be
+   * read for certain, and in any case without the markup. `leaked`: the tools it tried to call, when they cannot.
+   */
+  private readLeaked(
+    message: Message,
+    stopReason: StopReason,
+  ): { message: Message; stopReason: StopReason; leaked?: string[] } {
+    const text = message.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+    const tools = this.o.tools.specs();
+    const leak = leakedReply(text, tools);
+    if (!leak) return { message, stopReason };
+    const clean = cleanMessage(message);
+    // The server did read the call, and only left some of the markup behind.
+    if (message.content.some((b) => b.type === 'tool_use')) return { message: clean, stopReason };
+    const whole = stopReason === 'end_turn' || stopReason === 'other';
+    if (!whole || !leak.calls || isQuoted(text, this.o.session.messages()))
+      return { message: clean, stopReason, leaked: leak.names };
+    if (!this.leakTold) {
+      this.leakTold = true;
+      this.emit({
+        type: 'status',
+        text:
+          "The model's tool calls arrive as raw text, so NexusHarness reads them itself. Updating the model " +
+          'server, or using a larger quantization, may fix the cause (docs/tool-feedback.md).',
+      });
+    }
+    return {
+      message: {
+        role: 'assistant',
+        content: [
+          ...clean.content,
+          ...leak.calls.map((c) => ({ type: 'tool_use' as const, id: newId('call_'), ...c })),
+        ],
+      },
+      stopReason: 'tool_use',
+    };
+  }
+
   /** What we send: valid by construction (see sanitizeMessages). */
   private view(): Message[] {
-    const msgs = sanitizeMessages(this.o.session.messages());
+    const msgs = sanitizeMessages(cleanMessages(this.o.session.messages()));
     return this.o.model.vision === false ? withoutImages(msgs) : trimOldImages(msgs);
   }
 

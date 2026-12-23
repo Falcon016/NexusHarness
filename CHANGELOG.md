@@ -4,6 +4,9 @@
 
 First release of the ground-up rewrite (replaces the earlier turtlebot harness).
 
+- **Muse Glimmer no longer gets stuck on tool calls that arrive as raw text.** A complete call is read and run under
+  the usual checks and approvals; a broken one is asked for again. The raw text no longer goes back to the model, which
+  copied it and got stuck again on every "continue". See [docs/tool-feedback.md](docs/tool-feedback.md).
 - **Tools tell the model what to do next.** See [docs/tool-feedback.md](docs/tool-feedback.md).
   - `edit`: a failed match says why (tabs or spaces, copied line numbers, changed text) and shows the real lines.
     Matching itself is as strict as before.
