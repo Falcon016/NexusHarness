@@ -100,7 +100,7 @@ export function programOf(command: string): string | undefined {
 
 /** Errors about how the call itself was made, rather than about the project: what the model got wrong. */
 const CALL_SHAPE =
-  /^(invalid input for|tool call arguments were not valid json|unknown tool|old_string|you must read|.* changed on disk since)/i;
+  /^(?:\w+ failed: )?(invalid input for|tool call arguments were not valid json|unknown tool|old_string|you must read|.* changed on disk since)/i;
 
 const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 

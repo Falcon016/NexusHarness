@@ -192,11 +192,18 @@ export class OpenAICompatProvider implements Provider {
     if (!res.body) throw new ProviderError('Empty response body');
 
     // OpenAI streams tool calls by index; map index -> our stable id.
-    const calls = new Map<number, { id: string; started: boolean; name: string; pending: string }>();
+    const calls = new Map<
+      number,
+      { id: string; started: boolean; name: string; pending: string; args: string }
+    >();
     let stop: StopReason = 'other';
+    let ended = false;
     const think = new ThinkTagSplitter();
     for await (const sse of parseSse(res.body, req.signal)) {
-      if (sse.data === '[DONE]') break;
+      if (sse.data === '[DONE]') {
+        ended = true;
+        break;
+      }
       let chunk: Chunk;
       try {
         chunk = JSON.parse(sse.data) as Chunk;
@@ -229,11 +236,14 @@ export class OpenAICompatProvider implements Provider {
         const idx = tc.index ?? 0;
         let c = calls.get(idx);
         if (!c) {
-          c = { id: tc.id || newId('call_'), started: false, name: '', pending: '' };
+          c = { id: tc.id || newId('call_'), started: false, name: '', pending: '', args: '' };
           calls.set(idx, c);
         }
         if (tc.function?.name) c.name += tc.function.name;
-        if (tc.function?.arguments) c.pending += tc.function.arguments;
+        if (tc.function?.arguments) {
+          c.pending += tc.function.arguments;
+          c.args += tc.function.arguments;
+        }
         if (!c.started && c.name) {
           c.started = true;
           yield { type: 'tool_call_start', id: c.id, name: c.name };
@@ -243,8 +253,15 @@ export class OpenAICompatProvider implements Provider {
           c.pending = '';
         }
       }
-      if (choice.finish_reason) stop = mapStop(choice.finish_reason, calls.size > 0);
+      if (choice.finish_reason) {
+        ended = true;
+        stop = mapStop(choice.finish_reason, calls.size > 0);
+      }
     }
+    // The server went away in the middle of a tool call (a crash can close the connection quite politely): the
+    // half of it that arrived is not the model's mistake, so it is not handed on as one.
+    if (!ended && !req.signal?.aborted && [...calls.values()].some((c) => !isJson(c.args)))
+      throw new ProviderError('The connection closed before the reply was finished', undefined, true);
     yield* think.flush();
     // Some local servers report finish_reason "stop" even when calling tools.
     if (calls.size > 0 && stop !== 'max_tokens') stop = 'tool_use';
@@ -455,6 +472,15 @@ export function buildBody(
     ],
     ...(tools.length ? { tools } : {}),
   };
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text || '{}');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function mapStop(r: string, hasCalls: boolean): StopReason {

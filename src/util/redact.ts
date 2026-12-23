@@ -4,7 +4,8 @@
  */
 const PATTERNS: RegExp[] = [
   /sk-ant-[A-Za-z0-9_-]{20,}/g,
-  /sk-[A-Za-z0-9_-]{32,}/g,
+  // Not inside a word: `.mask-…` and `task-…` are not keys, however long.
+  /(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{32,}/g,
   /gh[pousr]_[A-Za-z0-9]{30,}/g,
   /github_pat_[A-Za-z0-9_]{40,}/g,
   /AKIA[0-9A-Z]{16}/g,

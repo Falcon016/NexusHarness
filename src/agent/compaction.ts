@@ -1,6 +1,7 @@
 import { assemble } from '../llm/assemble.js';
 import type { Message, Provider } from '../llm/types.js';
 import { truncateMiddle } from '../util/text.js';
+import { carriedOver } from './carry.js';
 import { estimateMessages } from './context.js';
 import { isToolResultOnly, type Session } from './session.js';
 
@@ -232,10 +233,24 @@ export async function compact(opts: {
   });
   if (summary.length < 20) throw new CompactionError('The summary was too short to be trustworthy.');
 
+  const size = (text: string) => estimateMessages([{ role: 'user', content: [{ type: 'text', text }] }]);
   const before = estimateMessages(plan.toSummarise);
-  const after = estimateMessages([{ role: 'user', content: [{ type: 'text', text: summary }] }]);
-  if (after >= before)
+  const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join('\n\n');
+  const plain = join(summary, opts.appendix);
+  if (size(summary) >= before)
     throw new CompactionError('The summary was not smaller than the text it replaces.', false);
+  // From the whole session, not from what earlier compactions left of it. At most a twentieth of the window, and
+  // left out where it would undo what the compaction gains (a short conversation).
+  const carried = carriedOver(
+    opts.session
+      .messageEntries()
+      .slice(0, plan.cutIndex)
+      .map((e) => e.message),
+    Math.min(8000, Math.floor(opts.window * 0.05 * CHARS_PER_TOKEN)),
+  );
+  const full = join(summary, carried, opts.appendix);
+  const text = size(full) < before * 0.6 ? full : plain;
+  const after = size(text);
 
   if (opts.signal?.aborted) throw new CompactionError('Compaction was interrupted.', false);
   if (opts.session.leaf !== plan.leaf) {
@@ -243,6 +258,6 @@ export async function compact(opts: {
       'The conversation changed while it was being summarised; nothing was modified.',
     );
   }
-  opts.session.appendCompaction(opts.appendix ? `${summary}\n\n${opts.appendix}` : summary, plan.firstKeptId);
+  opts.session.appendCompaction(text, plan.firstKeptId);
   return { summary, droppedMessages: plan.toSummarise.length, tokensBefore: before, tokensAfter: after };
 }

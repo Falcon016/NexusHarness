@@ -12,13 +12,6 @@ export function unifiedDiff(
 ): { text: string } & DiffStats {
   const a = oldText === '' ? [] : oldText.split('\n');
   const b = newText === '' ? [] : newText.split('\n');
-  if (a.length * b.length > 4_000_000) {
-    return {
-      text: `(diff too large to display: ${a.length} → ${b.length} lines)`,
-      added: b.length,
-      removed: a.length,
-    };
-  }
   // Trim common prefix/suffix to shrink the DP table.
   let pre = 0;
   while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
@@ -30,6 +23,8 @@ export function unifiedDiff(
 
   const n = am.length;
   const m = bm.length;
+  if (n * m > 4_000_000)
+    return { text: `(diff too large to display: ${n} lines replaced by ${m})`, added: m, removed: n };
   const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {

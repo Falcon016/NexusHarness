@@ -8,24 +8,49 @@ import { defineTool } from './types.js';
 
 const MAX_BYTES = 2_000_000;
 const MAX_REDIRECTS = 5;
+const TIMEOUT_MS = 45_000;
+
+/** An IPv6 address as its eight groups, whatever way it was written (`::1`, `::ffff:127.0.0.1`). */
+function groups(ip: string): number[] {
+  // The URL parser writes any embedded IPv4 as hex and lower-cases the rest.
+  const host = new URL(`http://[${ip.replace(/%.*$/, '')}]/`).hostname.slice(1, -1);
+  const [left = '', right] = host.split('::');
+  const part = (s: string) => (s ? s.split(':').map((g) => parseInt(g, 16)) : []);
+  const l = part(left);
+  const r = part(right ?? '');
+  return right === undefined ? l : [...l, ...new Array<number>(8 - l.length - r.length).fill(0), ...r];
+}
+
+function isPrivateV4(a: number, b: number): boolean {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    a >= 224
+  );
+}
 
 export function isPrivateAddress(ip: string): boolean {
-  const v4 = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
-  if (isIP(v4) === 4) {
-    const [a, b] = v4.split('.').map(Number) as [number, number];
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      a >= 224
-    );
+  if (isIP(ip) === 4) {
+    const [a, b] = ip.split('.').map(Number) as [number, number];
+    return isPrivateV4(a, b);
   }
-  const l = ip.toLowerCase();
-  return l === '::1' || l === '::' || l.startsWith('fc') || l.startsWith('fd') || l.startsWith('fe80');
+  if (isIP(ip) !== 6) return true; // not an address at all: nothing to connect to
+  const g = groups(ip);
+  const v4 = (hi: number) => isPrivateV4(hi >> 8, hi & 255);
+  const zero = (n: number) => g.slice(0, n).every((x) => x === 0);
+  // An IPv4 address inside an IPv6 one: mapped (::ffff:a.b.c.d), compatible (::a.b.c.d, with :: and ::1),
+  // translated (64:ff9b::a.b.c.d, and its local form 64:ff9b:1::) and 6to4 (2002:aabb:ccdd::).
+  if (zero(5) && (g[5] === 0xffff || g[5] === 0)) return v4(g[6]!);
+  if (g[0] === 0x64 && g[1] === 0xff9b) return g[2] !== 0 || v4(g[6]!);
+  if (g[0] === 0x2002) return v4(g[1]!);
+  // Unique local (fc00::/7), link-local (fe80::/10), the old site-local (fec0::/10), multicast (ff00::/8).
+  const top = g[0]!;
+  return (top & 0xfe00) === 0xfc00 || (top & 0xff80) === 0xfe80 || (top & 0xff00) === 0xff00;
 }
 
 /** Resolve a hostname and refuse private/loopback/link-local targets (SSRF + cloud-metadata protection). */
@@ -73,13 +98,16 @@ export const webFetchTool = defineTool({
   describe: (i) => i.url,
   async execute(input, ctx) {
     let url = new URL(input.url);
+    // A server that accepts the connection and then says nothing would otherwise hold the turn for minutes.
+    const slow = AbortSignal.timeout(TIMEOUT_MS);
+    const signal = AbortSignal.any([ctx.signal, slow]);
     for (let hop = 0; ; hop++) {
       if (!/^https?:$/.test(url.protocol))
         return { content: `Unsupported protocol ${url.protocol}`, isError: true };
       await assertPublicHost(url.hostname);
       const res = await fetch(url, {
         redirect: 'manual',
-        signal: ctx.signal,
+        signal,
         headers: {
           'user-agent': 'NexusHarness/0.1 (+https://github.com/nexusharness)',
           accept: 'text/html,text/plain,application/json;q=0.9,*/*;q=0.5',
@@ -107,7 +135,10 @@ export const webFetchTool = defineTool({
       const raw = Buffer.concat(chunks).toString('utf8');
       const type = res.headers.get('content-type') ?? '';
       const text = type.includes('html') ? htmlToText(raw) : raw;
-      const body = truncateMiddle(redact(text), input.max_chars ?? 40_000);
+      const body = truncateMiddle(
+        redact(text),
+        Math.min(input.max_chars ?? 40_000, (ctx.outputLimit ?? 100_400) - 400),
+      );
       return { content: wrapUntrusted(url.toString(), body) };
     }
   },

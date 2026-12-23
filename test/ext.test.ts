@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { checkSyntax } from '../src/tools/syntax.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadExtensions, loadPromptTemplates } from '../src/ext/extensions.js';
 import { connectMcp } from '../src/ext/mcp.js';
@@ -80,11 +81,37 @@ describe('extensions', () => {
 });
 
 describe('built-in skills', () => {
+  it('hold JavaScript and JSON that parses: a model copies it as it is', async () => {
+    const store = new SkillStore();
+    store.load([{ dir: BUILTIN_SKILLS_DIR, source: 'built-in' }]);
+    let checked = 0;
+    for (const s of store.list()) {
+      const texts = [
+        s.body,
+        ...store
+          .files(s.name)
+          .filter((f) => f.endsWith('.md'))
+          .map((f) => {
+            const r = store.file(s.name, f);
+            return 'text' in r ? r.text : '';
+          }),
+      ];
+      for (const t of texts)
+        for (const m of t.matchAll(/^```(js|ts|json)\n([\s\S]*?)^```/gm)) {
+          const bad = await checkSyntax(m[1] === 'js' ? 'x.mjs' : `x.${m[1]}`, m[2]!);
+          expect(bad, `${s.name}: ${m[2]!.slice(0, 80)}`).toBeUndefined();
+          checked++;
+        }
+    }
+    expect(checked).toBeGreaterThan(4);
+  });
+
   it('ship with the harness, load first, and give way to a user skill of the same name', () => {
     const store = new SkillStore();
     const warnings = store.load([{ dir: BUILTIN_SKILLS_DIR, source: 'built-in' }]);
     expect(warnings).toEqual([]);
     expect(store.names().sort()).toEqual([
+      'build-feature',
       'computer-use',
       'debugging',
       'documents',
@@ -102,6 +129,7 @@ describe('built-in skills', () => {
       'simplify',
       'skill-creator',
       'webapp-testing',
+      'write-tests',
     ]);
     for (const s of store.list()) {
       expect(s.source).toBe('built-in');
@@ -110,6 +138,10 @@ describe('built-in skills', () => {
       expect(s.description.length).toBeLessThan(350);
       expect(s.description.length).toBeGreaterThan(40); // the model picks skills by their description
       expect(s.body).toMatch(/## Report/); // each ends with what to tell the user
+      // Files a skill points to are there.
+      const files = store.files(s.name);
+      for (const m of files.length ? s.body.matchAll(/`((?:playbooks|scripts|formats)\/[\w.-]+)`/g) : [])
+        expect(files, `${s.name} names ${m[1]}`).toContain(m[1]);
     }
 
     const mine = join(ws.dir, 'my-skills', 'security-review');

@@ -261,7 +261,11 @@ describe('no data loss and no corrupt conversations', () => {
     await agent.run('read big.txt');
     const result = p.requests[1]!.messages.at(-1)!.content[0]!;
     expect(result.type === 'tool_result' && result.content.length).toBeLessThan(3500);
-    expect(result.type === 'tool_result' && result.content).toContain('truncated');
+    // Whole lines, and where to go on: nothing is cut out of the middle.
+    expect(result.type === 'tool_result' && result.content).toMatch(
+      /of 20000, as many as fit .* use offset=\d+/,
+    );
+    expect(result.type === 'tool_result' && result.content).not.toContain('truncated');
   });
 });
 

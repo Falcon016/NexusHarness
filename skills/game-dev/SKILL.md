@@ -1,10 +1,14 @@
 ---
 name: game-dev
-description: Build, play and test browser games until they work: browser_play (held keys, recorded frames), game state via browser_evaluate, playtests rerun after every change, zoomed and gridded screenshots. Use for making, fixing or testing a game or canvas animation, or checking visual detail like alignment or lighting.
+description: Build, play and test browser games (2D or three.js) until they work: browser_play (held keys, recorded frames), game state via browser_evaluate, playtests rerun after every change, zoomed and gridded screenshots. Use for making, fixing or testing a game or canvas animation, or checking visual detail like alignment or lighting.
 ---
 
 A game is done when you have watched it work, not when the code looks right. Every claim you make about it
 should come from a playtest that passed or frames you looked at.
+
+Two files in this skill go deeper; read the one that fits before writing code: `playbooks/threejs.md` for any 3D game
+(directions, sun and shadows, alignment, endless worlds, speed), `playbooks/game-feel.md` for how a game should
+control, respond and get harder.
 
 ## 1. Make it testable from the start
 

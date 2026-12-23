@@ -46,6 +46,11 @@ export interface ToolContext {
   agentId: string;
   /** path -> mtimeMs recorded when this agent last read/wrote it; used to refuse blind or stale edits. */
   readState: Map<string, number>;
+  /**
+   * The most characters of a result that reach the model; anything longer has its middle cut out. A tool that can
+   * page (read, grep, bash) keeps within it, so what is left out is said, with how to get it.
+   */
+  outputLimit?: number;
   /** Stream partial output to the UI while a tool runs. */
   progress(text: string): void;
   ask?: (q: Question) => Promise<string>;

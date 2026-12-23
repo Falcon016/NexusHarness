@@ -8,12 +8,6 @@ export function truncateMiddle(text: string, maxChars: number): string {
   return `${text.slice(0, head)}\n… [${dropped} characters truncated] …\n${text.slice(text.length - tail)}`;
 }
 
-/** Keep only the last `maxChars` characters (good for command output). */
-export function truncateHead(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  return `[… ${text.length - maxChars} earlier characters truncated …]\n${text.slice(text.length - maxChars)}`;
-}
-
 export function oneLine(text: string, max = 80): string {
   const s = text.replace(/\s+/g, ' ').trim();
   return s.length > max ? s.slice(0, max - 1) + '…' : s;

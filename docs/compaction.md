@@ -52,6 +52,18 @@ Long histories are summarised in chunks sized to the summariser's own window, so
 `smallModel` to use another. Reasoning models that spend their whole output budget thinking get one retry with a
 larger budget.
 
+### What is kept word for word
+
+A summary written by a small model loses exact details first: a colour, a file name, "don't touch the API". So the
+harness adds two lists to it, read from the session file rather than from the model:
+
+- your own messages, as you typed them. If they don't all fit, the first and the latest ones stay;
+- the files written or edited so far.
+
+They come from the full history, so they don't wear away over several compactions. Together they take at most about a
+twentieth of the window, and are left out when a conversation is so short that they would undo the saving. The current
+task list is added as well.
+
 ## Swarms
 
 Every swarm member is an ordinary agent with its own persisted session, so each compacts independently by exactly
